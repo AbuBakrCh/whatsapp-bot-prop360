@@ -44,6 +44,7 @@ import JobControl from './JobControl'
 import ExpiryJobsControl from './ExpiryJobsControl'
 import JobEmailRecipientsControl from './JobEmailRecipientsControl'
 import RecurrentAccruals from './RecurrentAccruals'
+import ExpenseSheetAccruals from './ExpenseSheetAccruals'
 import BankStatementImport from './BankStatementImport'
 import UnshareEntity from './UnshareEntity'
 
@@ -183,6 +184,14 @@ const tools = [
     icon: Repeat,
     group: 'Finance',
     render: () => <RecurrentAccruals />,
+  },
+  {
+    id: 'expense-sheet-accruals',
+    label: 'Expense Sheet Accruals',
+    description: 'Upload expense sheets and create Accrual/Other cashflows per line',
+    icon: FileUp,
+    group: 'Finance',
+    render: () => <ExpenseSheetAccruals />,
   },
   {
     id: 'bank-statement-import',

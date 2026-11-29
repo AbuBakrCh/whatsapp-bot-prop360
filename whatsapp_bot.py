@@ -138,6 +138,10 @@ from services.contact_from_invoice import (
     issuer_fields_from_invoice_extraction,
     serialize_contact_result,
 )
+from services.expense_sheet_accruals import (
+    create_approved_expense_sheet_cashflows,
+    extract_expense_sheet_preview,
+)
 from share_property_job import start_property_match_scheduler
 from transfer_ownership import start_scheduler, transfer_ownership
 
@@ -1566,6 +1570,43 @@ async def extract_cashflow_from_document(
         if "not supported" in detail.lower():
             raise HTTPException(status_code=422, detail=detail) from exc
         raise HTTPException(status_code=400, detail=detail) from exc
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@fastapi_app.post("/expense-sheet-accruals/extract")
+async def expense_sheet_accruals_extract(file: UploadFile = File(...)):
+    """Extract expense-sheet line items into an approve/reject preview (no writes)."""
+    try:
+        file_bytes = await file.read()
+        if not file_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+        preview = await extract_expense_sheet_preview(
+            prop_db, file_bytes, filename=file.filename
+        )
+        return preview
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@fastapi_app.post("/expense-sheet-accruals/create")
+async def expense_sheet_accruals_create(payload: dict = Body(...)):
+    """Create Accrual/Other cashflows for approved expense-sheet rows."""
+    lines = payload.get("lines")
+    if not isinstance(lines, list) or not lines:
+        raise HTTPException(status_code=400, detail="lines must be a non-empty array.")
+    approved = [line for line in lines if isinstance(line, dict) and line.get("approved") is not False]
+    if not approved:
+        raise HTTPException(status_code=400, detail="No approved lines to create.")
+    try:
+        result = await create_approved_expense_sheet_cashflows(prop_db, approved)
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(exc)) from exc

@@ -94,22 +94,27 @@ export default function PropertySearchCombobox({
       )}
 
       {selectedProperties.length > 0 && (
-        <div className="flex flex-wrap gap-2 mt-3">
+        <div className="flex flex-col gap-2 mt-3">
           {selectedProperties.map((property) => (
-            <span
+            <div
               key={property.pid}
-              className="inline-flex items-center gap-1 px-2 py-1 bg-blue-100 text-blue-900 rounded-full text-xs max-w-full"
+              className="flex items-start gap-2 border border-blue-200 bg-blue-50 rounded-lg px-3 py-2"
             >
-              <span className="truncate max-w-[240px]">{property.label}</span>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-gray-800 whitespace-normal break-words">
+                  {property.label}
+                </p>
+                <p className="text-xs text-gray-500">PID {property.pid}</p>
+              </div>
               <button
                 type="button"
                 onClick={() => handleRemove(property.pid)}
-                className="text-blue-800 hover:text-blue-950 font-bold leading-none shrink-0"
+                className="text-sm text-red-600 hover:text-red-800 shrink-0"
                 aria-label="Remove property"
               >
-                ×
+                Clear
               </button>
-            </span>
+            </div>
           ))}
         </div>
       )}

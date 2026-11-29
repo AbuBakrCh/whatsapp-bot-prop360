@@ -1040,3 +1040,46 @@ export async function createBankImportContact(name) {
     return bankImportError(err, "Failed to create contact");
   }
 }
+
+export async function extractExpenseSheetAccruals(file) {
+  try {
+    const formData = new FormData();
+    formData.append("file", file);
+    const response = await axios.post(
+      `${BASE}/expense-sheet-accruals/extract`,
+      formData,
+      {
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 180000,
+      }
+    );
+    return response.data;
+  } catch (err) {
+    return {
+      error:
+        err.response?.data?.detail ||
+        err.response?.data?.error ||
+        err.message ||
+        "Failed to extract expense sheet",
+    };
+  }
+}
+
+export async function createExpenseSheetAccruals(payload) {
+  try {
+    const response = await axios.post(
+      `${BASE}/expense-sheet-accruals/create`,
+      payload,
+      { timeout: 120000 }
+    );
+    return response.data;
+  } catch (err) {
+    return {
+      error:
+        err.response?.data?.detail ||
+        err.response?.data?.error ||
+        err.message ||
+        "Failed to create expense sheet accruals",
+    };
+  }
+}
