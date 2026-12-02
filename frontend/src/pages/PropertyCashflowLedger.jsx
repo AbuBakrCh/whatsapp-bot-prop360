@@ -273,8 +273,8 @@ export default function PropertyCashflowLedger() {
     <div className="max-w-6xl mx-auto mt-10 bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
       <h2 className="text-2xl font-bold text-gray-800 mb-4">Ledger Report</h2>
       <p className="text-sm text-gray-600 mb-4">
-        Group debit/credit transactions and related activities by property or contact ID
-        (the value after the pipe in the relevant field).
+        Group outgoing/incoming payment transactions and related activities by property
+        or contact ID (the value after the pipe in the relevant field).
       </p>
 
       <div className="flex flex-col sm:flex-row gap-3 mb-4">
@@ -346,12 +346,12 @@ export default function PropertyCashflowLedger() {
       {ledger && (
         <div className="flex flex-col lg:flex-row gap-6">
           <LedgerTable
-            title="Debit"
+            title="Outgoing Payment"
             section={ledger.debit}
             accentClass="text-red-700"
           />
           <LedgerTable
-            title="Credit"
+            title="Incoming Payment"
             section={ledger.credit}
             accentClass="text-green-700"
           />

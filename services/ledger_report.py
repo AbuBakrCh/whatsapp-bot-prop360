@@ -270,7 +270,7 @@ def normalize_debit_credit(value: Any) -> str | None:
 
 
 def normalize_payment_direction(value: Any) -> str | None:
-    """Map Incoming/Outgoing Payment to credit/debit when Debit/Credit is unset."""
+    """Map Incoming/Outgoing Payment to credit/debit."""
     if value is None:
         return None
     text = str(value).strip().lower()
@@ -395,9 +395,9 @@ async def fetch_activities(prop_db, group_type: str, group_id: str) -> list[dict
 
 def parse_cashflow_document(doc: dict) -> dict | None:
     data = doc.get("data") or {}
-    entry_type = normalize_debit_credit(data.get(FIELD_DEBIT_CREDIT))
+    entry_type = normalize_payment_direction(data.get(FIELD_PAYMENT_DIRECTION))
     if not entry_type:
-        entry_type = normalize_payment_direction(data.get(FIELD_PAYMENT_DIRECTION))
+        entry_type = normalize_debit_credit(data.get(FIELD_DEBIT_CREDIT))
     if not entry_type:
         return None
 
@@ -658,7 +658,19 @@ def build_ledger_excel(ledger: dict) -> bytes:
             "Category",
             "Amount",
         ],
-        ["DEBIT", "", "", "", "", "CREDIT", "", "", "", "", ""],
+        [
+            "OUTGOING PAYMENT",
+            "",
+            "",
+            "",
+            "",
+            "INCOMING PAYMENT",
+            "",
+            "",
+            "",
+            "",
+            "",
+        ],
     ]
 
     for index in range(max_len):
