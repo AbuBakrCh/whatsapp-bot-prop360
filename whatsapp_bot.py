@@ -104,8 +104,10 @@ from send_tax_emails import start_tax_emails_scheduler
 from services.ledger_report import (
     GROUP_TYPE_CONTACT,
     GROUP_TYPE_PROPERTY,
+    LEDGER_TYPE_OUR,
     build_ledger_excel,
     fetch_ledger_report,
+    normalize_ledger_type,
 )
 from services.incomplete_cashflows import (
     DEFAULT_PAGE_SIZE as INCOMPLETE_CF_PAGE_SIZE,
@@ -159,7 +161,7 @@ load_dotenv()
 
 
 def scheduled_jobs_enabled() -> bool:
-    return os.getenv("SCHEDULED_JOBS_ENABLED", "true").lower() == "true"
+    return os.getenv("SCHEDULED_JOBS_ENABLED", "false").lower() == "true"
 
 
 GOOGLE_API_KEY = os.environ.get("GOOGLE_API_KEY")
@@ -475,8 +477,8 @@ def generate_text_with_model(input_text, model_name=None, temperature=0.5):
 
 
 # --- Initial Load ---
-df = load_dataset_from_google_sheet(SHEET_ID)
-embeddings, texts = build_index(df)
+#df = load_dataset_from_google_sheet(SHEET_ID)
+#embeddings, texts = build_index(df)
 chat_sessions = {}
 
 # ----------------------------
@@ -1416,7 +1418,6 @@ async def bank_imports_get(import_id: str):
     return {"import": session}
 
 
-
 @fastapi_app.delete("/bank-imports/{import_id}")
 async def bank_imports_delete(import_id: str):
     try:
@@ -2336,7 +2337,6 @@ async def get_prompt(prompt_id: str):
     except Exception as e:
         traceback.print_exc()
         return {"error": str(e)}
-
 
 
 @fastapi_app.get("/utilities/entities/search")
@@ -3357,6 +3357,7 @@ async def get_cashflow_ledger(
     contactId: str | None = Query(None),
     activityPage: int = Query(1, ge=1),
     activityPageSize: int = Query(10, ge=1, le=100),
+    ledgerType: str = Query(LEDGER_TYPE_OUR),
 ):
     try:
         if propertyId and contactId:
@@ -3380,6 +3381,7 @@ async def get_cashflow_ledger(
             group_id,
             activity_page=activityPage,
             activity_page_size=activityPageSize,
+            ledger_type=normalize_ledger_type(ledgerType),
         )
         return ledger
     except ValueError as e:
@@ -3427,6 +3429,7 @@ async def get_accrual_payment_matches(
 async def export_cashflow_ledger(
     propertyId: str | None = Query(None),
     contactId: str | None = Query(None),
+    ledgerType: str = Query(LEDGER_TYPE_OUR),
 ):
     try:
         if propertyId and contactId:
@@ -3444,11 +3447,16 @@ async def export_cashflow_ledger(
                 detail="Either propertyId or contactId is required.",
             )
 
+        ledger_type = normalize_ledger_type(ledgerType)
         ledger = await fetch_ledger_report(
-            prop_db, group_type, group_id, include_all_activities=True
+            prop_db,
+            group_type,
+            group_id,
+            include_all_activities=True,
+            ledger_type=ledger_type,
         )
         excel_bytes = build_ledger_excel(ledger)
-        filename = f"ledger-report-{group_type}-{group_id}.xlsx"
+        filename = f"{ledger_type}-ledger-report-{group_type}-{group_id}.xlsx"
         return StreamingResponse(
             io.BytesIO(excel_bytes),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

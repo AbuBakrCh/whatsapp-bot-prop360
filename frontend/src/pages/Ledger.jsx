@@ -4,14 +4,14 @@ import PropertyCashflowLedger from './PropertyCashflowLedger'
 
 export default function Ledger() {
   return (
-    <PageShell title="Ledger" maxWidthClass="max-w-6xl">
+    <PageShell title="OUR LEDGER" maxWidthClass="max-w-6xl">
       <PageIntro
-        eyebrow="Ledger"
+        eyebrow="OUR LEDGER"
         title="Cashflow report"
-        description="Review property cashflows, activities, and export ledger data."
+        description="Review all property cashflows, activities, and export ledger data."
       />
       <ToolPanel className="animate-welcome-rise">
-        <PropertyCashflowLedger />
+        <PropertyCashflowLedger ledgerType="our" />
       </ToolPanel>
     </PageShell>
   )

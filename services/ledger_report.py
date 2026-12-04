@@ -22,10 +22,20 @@ FIELD_AMOUNT = "field-1757605508754-uea4iadqd"
 FIELD_DEBIT_CREDIT = "field-1757605718340-ue95ozr9u"
 FIELD_PAYMENT_DIRECTION = "field-1783088283028-kwkardhwn"
 FIELD_CATEGORY = "field-1780751488281-e84mgqaeo"
+FIELD_INVEST_GREECE_NOTES = "field-1757605632930-2hfg96qgr"
+FIELD_INVOICE_SOURCE = "field-1783317314494-7wrh0uzes"
 FIELD_CASHFLOW_CONTACT = "field-1761124961032-67lj21506"
 
 GROUP_TYPE_PROPERTY = "property"
 GROUP_TYPE_CONTACT = "contact"
+
+LEDGER_TYPE_OUR = "our"
+LEDGER_TYPE_MY = "my"
+LEDGER_TYPE_LABELS = {
+    LEDGER_TYPE_OUR: "OUR LEDGER",
+    LEDGER_TYPE_MY: "MY LEDGER",
+}
+THIRD_PARTY_INVOICE = "third party invoice"
 
 ACTIVITY_INDICATOR = "custom-wyey07pb7"
 ACTIVITY_FORM_URL_TEMPLATE = (
@@ -283,6 +293,22 @@ def normalize_payment_direction(value: Any) -> str | None:
     return None
 
 
+def normalize_ledger_type(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if text in (LEDGER_TYPE_OUR, LEDGER_TYPE_MY):
+        return text
+    raise ValueError("ledgerType must be 'our' or 'my'")
+
+
+def is_third_party_invoice(value: Any) -> bool:
+    text = str(value or "").strip().lower()
+    return text == THIRD_PARTY_INVOICE
+
+
+def ledger_type_label(ledger_type: str) -> str:
+    return LEDGER_TYPE_LABELS[normalize_ledger_type(ledger_type)]
+
+
 def doc_matches_property_id(data: dict, property_id: str) -> bool:
     pid = str(property_id).strip()
     for field in ACTIVITY_PROPERTY_FIELDS:
@@ -393,8 +419,15 @@ async def fetch_activities(prop_db, group_type: str, group_id: str) -> list[dict
     ]
 
 
-def parse_cashflow_document(doc: dict) -> dict | None:
+def parse_cashflow_document(
+    doc: dict, *, skip_third_party_invoices: bool = False
+) -> dict | None:
     data = doc.get("data") or {}
+    if skip_third_party_invoices and is_third_party_invoice(
+        data.get(FIELD_INVOICE_SOURCE)
+    ):
+        return None
+
     entry_type = normalize_payment_direction(data.get(FIELD_PAYMENT_DIRECTION))
     if not entry_type:
         entry_type = normalize_debit_credit(data.get(FIELD_DEBIT_CREDIT))
@@ -408,6 +441,7 @@ def parse_cashflow_document(doc: dict) -> dict | None:
         "date": format_date(cashflow_date),
         "description": str(data.get(FIELD_DESCRIPTION) or "").strip(),
         "category": str(data.get(FIELD_CATEGORY) or "").strip(),
+        "investGreeceNotes": str(data.get(FIELD_INVEST_GREECE_NOTES) or "").strip(),
         "amount": parse_amount(data.get(FIELD_AMOUNT)),
         "type": entry_type,
         "_sort_date": cashflow_date,
@@ -435,6 +469,7 @@ def build_ledger(transactions: list[dict]) -> dict:
             "date": tx["date"],
             "description": tx["description"],
             "category": tx.get("category", ""),
+            "investGreeceNotes": tx.get("investGreeceNotes", ""),
             "amount": tx["amount"],
             "url": tx.get("url", ""),
         }
@@ -518,7 +553,11 @@ async def lookup_group_name(prop_db, group_type: str, group_id: str) -> str:
 
 
 async def fetch_cashflow_transactions(
-    prop_db, group_type: str, group_id: str
+    prop_db,
+    group_type: str,
+    group_id: str,
+    *,
+    skip_third_party_invoices: bool = False,
 ) -> tuple[list[dict], str]:
     group_id = str(group_id).strip()
     if group_type == GROUP_TYPE_CONTACT:
@@ -553,7 +592,9 @@ async def fetch_cashflow_transactions(
             if extract_piped_id(data.get(FIELD_CASHFLOW_CONTACT)) != group_id:
                 continue
 
-        parsed = parse_cashflow_document(doc)
+        parsed = parse_cashflow_document(
+            doc, skip_third_party_invoices=skip_third_party_invoices
+        )
         if parsed:
             transactions.append(parsed)
 
@@ -580,21 +621,29 @@ async def fetch_ledger_report(
     activity_page: int = 1,
     activity_page_size: int = DEFAULT_ACTIVITY_PAGE_SIZE,
     include_all_activities: bool = False,
+    ledger_type: str = LEDGER_TYPE_OUR,
 ) -> dict:
     group_type = str(group_type).strip().lower()
     group_id = str(group_id).strip()
+    ledger_type = normalize_ledger_type(ledger_type)
     if group_type not in (GROUP_TYPE_PROPERTY, GROUP_TYPE_CONTACT):
         raise ValueError("groupType must be 'property' or 'contact'")
     if not group_id:
         raise ValueError("groupId is required")
 
+    skip_third_party = ledger_type == LEDGER_TYPE_MY
     transactions, group_name = await fetch_cashflow_transactions(
-        prop_db, group_type, group_id
+        prop_db,
+        group_type,
+        group_id,
+        skip_third_party_invoices=skip_third_party,
     )
     all_activities = await fetch_activities(prop_db, group_type, group_id)
 
     ledger = build_ledger(transactions)
     ledger = _apply_group_metadata(ledger, group_type, group_id, group_name)
+    ledger["ledgerType"] = ledger_type
+    ledger["ledgerLabel"] = ledger_type_label(ledger_type)
     ledger["transactionCount"] = len(transactions)
     ledger["activityCount"] = len(all_activities)
     if include_all_activities:
@@ -638,9 +687,13 @@ def build_ledger_excel(ledger: dict) -> bytes:
     group_type = ledger.get("groupType") or ""
     group_id = ledger.get("groupId") or ""
     group_name = ledger.get("groupName") or ""
+    ledger_label = ledger.get("ledgerLabel") or ledger_type_label(
+        ledger.get("ledgerType") or LEDGER_TYPE_OUR
+    )
 
-    excel_width = 11
+    excel_width = 13
     rows: list[list[Any]] = [
+        ["Ledger", ledger_label] + [""] * (excel_width - 2),
         ["Group Type", group_type] + [""] * (excel_width - 2),
         ["Group ID", group_id] + [""] * (excel_width - 2),
         ["Group Name", group_name] + [""] * (excel_width - 2),
@@ -650,21 +703,25 @@ def build_ledger_excel(ledger: dict) -> bytes:
             "Link",
             "Transaction Description",
             "Category",
+            "İnvestgreece notes",
             "Amount",
             "",
             "Date",
             "Link",
             "Transaction Description",
             "Category",
+            "İnvestgreece notes",
             "Amount",
         ],
         [
+            "INCOMING PAYMENT",
+            "",
+            "",
+            "",
+            "",
+            "",
             "OUTGOING PAYMENT",
             "",
-            "",
-            "",
-            "",
-            "INCOMING PAYMENT",
             "",
             "",
             "",
@@ -678,17 +735,19 @@ def build_ledger_excel(ledger: dict) -> bytes:
         credit = credit_rows[index] if index < len(credit_rows) else {}
         rows.append(
             [
-                debit.get("date", ""),
-                debit.get("url", ""),
-                debit.get("description", ""),
-                debit.get("category", ""),
-                debit.get("amount", ""),
-                "",
                 credit.get("date", ""),
                 credit.get("url", ""),
                 credit.get("description", ""),
                 credit.get("category", ""),
+                credit.get("investGreeceNotes", ""),
                 credit.get("amount", ""),
+                "",
+                debit.get("date", ""),
+                debit.get("url", ""),
+                debit.get("description", ""),
+                debit.get("category", ""),
+                debit.get("investGreeceNotes", ""),
+                debit.get("amount", ""),
             ]
         )
 
@@ -698,13 +757,15 @@ def build_ledger_excel(ledger: dict) -> bytes:
             "",
             "",
             "Total",
-            ledger["debit"]["sum"],
+            "",
+            ledger["credit"]["sum"],
             "",
             "",
             "",
             "",
             "Total",
-            ledger["credit"]["sum"],
+            "",
+            ledger["debit"]["sum"],
         ]
     )
 
@@ -722,8 +783,11 @@ def build_ledger_excel(ledger: dict) -> bytes:
             + [""] * (excel_width - 3)
         )
 
+    sheet_name = ledger_label[:31] if ledger_label else "Ledger"
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        pd.DataFrame(rows).to_excel(writer, index=False, header=False, sheet_name="Ledger")
+        pd.DataFrame(rows).to_excel(
+            writer, index=False, header=False, sheet_name=sheet_name
+        )
     buffer.seek(0)
     return buffer.getvalue()

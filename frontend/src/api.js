@@ -383,10 +383,16 @@ export async function deleteCashflows(payload) {
 
 
 export async function getCashflowLedger(
-  { groupType = "property", groupId, activityPage = 1, activityPageSize = 10 } = {}
+  {
+    groupType = "property",
+    groupId,
+    activityPage = 1,
+    activityPageSize = 10,
+    ledgerType = "our",
+  } = {}
 ) {
   try {
-    const params = { activityPage, activityPageSize };
+    const params = { activityPage, activityPageSize, ledgerType };
     if (groupType === "contact") {
       params.contactId = groupId;
     } else {
@@ -400,9 +406,13 @@ export async function getCashflowLedger(
   }
 }
 
-export async function exportCashflowLedger({ groupType = "property", groupId } = {}) {
+export async function exportCashflowLedger({
+  groupType = "property",
+  groupId,
+  ledgerType = "our",
+} = {}) {
   try {
-    const params = {};
+    const params = { ledgerType };
     if (groupType === "contact") {
       params.contactId = groupId;
     } else {
@@ -415,7 +425,10 @@ export async function exportCashflowLedger({ groupType = "property", groupId } =
     const url = window.URL.createObjectURL(new Blob([response.data]));
     const link = document.createElement("a");
     link.href = url;
-    link.setAttribute("download", `ledger-report-${groupType}-${groupId}.xlsx`);
+    link.setAttribute(
+      "download",
+      `${ledgerType}-ledger-report-${groupType}-${groupId}.xlsx`
+    );
     document.body.appendChild(link);
     link.click();
     link.remove();

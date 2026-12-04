@@ -117,13 +117,16 @@ function LedgerTable({ title, section, accentClass }) {
                 Transaction Description
               </th>
               <th className="text-left px-3 py-2 font-medium text-gray-700">Category</th>
+              <th className="text-left px-3 py-2 font-medium text-gray-700">
+                İnvestgreece notes
+              </th>
               <th className="text-right px-3 py-2 font-medium text-gray-700">Amount</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-gray-400">
+                <td colSpan={6} className="px-3 py-6 text-center text-gray-400">
                   No transactions
                 </td>
               </tr>
@@ -148,6 +151,9 @@ function LedgerTable({ title, section, accentClass }) {
                   </td>
                   <td className="px-3 py-2">{row.description || "—"}</td>
                   <td className="px-3 py-2">{row.category || "—"}</td>
+                  <td className="px-3 py-2 whitespace-pre-wrap">
+                    {row.investGreeceNotes || "—"}
+                  </td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">
                     {Number(row.amount).toLocaleString(undefined, {
                       minimumFractionDigits: 2,
@@ -158,7 +164,7 @@ function LedgerTable({ title, section, accentClass }) {
               ))
             )}
             <tr className="border-t-2 border-slate-300 bg-slate-50 font-semibold">
-              <td className="px-3 py-2" colSpan={4}>
+              <td className="px-3 py-2" colSpan={5}>
                 Total
               </td>
               <td className="px-3 py-2 text-right">
@@ -175,7 +181,7 @@ function LedgerTable({ title, section, accentClass }) {
   );
 }
 
-export default function PropertyCashflowLedger() {
+export default function PropertyCashflowLedger({ ledgerType = "our" }) {
   const [groupType, setGroupType] = useState("property");
   const [groupId, setGroupId] = useState("");
   const [ledger, setLedger] = useState(null);
@@ -184,6 +190,8 @@ export default function PropertyCashflowLedger() {
   const [exporting, setExporting] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
 
+  const isMyLedger = ledgerType === "my";
+  const ledgerLabel = isMyLedger ? "MY LEDGER" : "OUR LEDGER";
   const groupLabel = groupType === "contact" ? "Contact" : "Property";
   const idPlaceholder =
     groupType === "contact"
@@ -210,6 +218,7 @@ export default function PropertyCashflowLedger() {
         groupId: trimmedId,
         activityPage,
         activityPageSize: ACTIVITY_PAGE_SIZE,
+        ledgerType,
       });
       if (data?.error) {
         setStatusMessage(data.error);
@@ -258,7 +267,7 @@ export default function PropertyCashflowLedger() {
     setStatusMessage("");
 
     try {
-      await exportCashflowLedger({ groupType, groupId: trimmedId });
+      await exportCashflowLedger({ groupType, groupId: trimmedId, ledgerType });
       setStatusMessage("Excel file downloaded.");
     } catch (err) {
       setStatusMessage(
@@ -271,10 +280,13 @@ export default function PropertyCashflowLedger() {
 
   return (
     <div className="max-w-6xl mx-auto mt-10 bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
-      <h2 className="text-2xl font-bold text-gray-800 mb-4">Ledger Report</h2>
+      <h2 className="text-2xl font-bold text-gray-800 mb-4">{ledgerLabel}</h2>
       <p className="text-sm text-gray-600 mb-4">
         Group outgoing/incoming payment transactions and related activities by property
         or contact ID (the value after the pipe in the relevant field).
+        {isMyLedger
+          ? " Third Party Invoice cashflows are excluded."
+          : ""}
       </p>
 
       <div className="flex flex-col sm:flex-row gap-3 mb-4">
@@ -346,14 +358,14 @@ export default function PropertyCashflowLedger() {
       {ledger && (
         <div className="flex flex-col lg:flex-row gap-6">
           <LedgerTable
-            title="Outgoing Payment"
-            section={ledger.debit}
-            accentClass="text-red-700"
-          />
-          <LedgerTable
             title="Incoming Payment"
             section={ledger.credit}
             accentClass="text-green-700"
+          />
+          <LedgerTable
+            title="Outgoing Payment"
+            section={ledger.debit}
+            accentClass="text-red-700"
           />
         </div>
       )}

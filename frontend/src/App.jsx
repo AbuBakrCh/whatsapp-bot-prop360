@@ -33,8 +33,14 @@ const sections = [
   },
   {
     to: '/ledger',
-    label: 'Ledger',
-    description: 'Property cashflow and finances',
+    label: 'OUR LEDGER',
+    description: 'All property cashflows and finances',
+    icon: BookOpen,
+  },
+  {
+    to: '/my-ledger',
+    label: 'MY LEDGER',
+    description: 'Cashflows excluding Third Party Invoices',
     icon: BookOpen,
   },
   {

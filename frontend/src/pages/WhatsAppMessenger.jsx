@@ -147,7 +147,13 @@ export default function WhatsAppMessenger() {
             to="/ledger"
             className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-md text-sm font-medium transition"
           >
-            Ledger
+            OUR LEDGER
+          </Link>
+          <Link
+            to="/my-ledger"
+            className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-md text-sm font-medium transition"
+          >
+            MY LEDGER
           </Link>
           <Link
             to="/groups"
