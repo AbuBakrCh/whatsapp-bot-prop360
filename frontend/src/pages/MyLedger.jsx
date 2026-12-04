@@ -4,7 +4,7 @@ import PropertyCashflowLedger from './PropertyCashflowLedger'
 
 export default function MyLedger() {
   return (
-    <PageShell title="MY LEDGER" maxWidthClass="max-w-6xl">
+    <PageShell title="MY LEDGER" maxWidthClass="max-w-screen-2xl">
       <PageIntro
         eyebrow="MY LEDGER"
         title="Cashflow report"

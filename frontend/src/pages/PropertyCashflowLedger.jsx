@@ -117,10 +117,12 @@ function LedgerTable({ title, section, accentClass }) {
                 Transaction Description
               </th>
               <th className="text-left px-3 py-2 font-medium text-gray-700">Category</th>
-              <th className="text-left px-3 py-2 font-medium text-gray-700">
+              <th className="text-left px-3 py-2 font-medium text-gray-700 w-48 max-w-[14rem]">
                 İnvestgreece notes
               </th>
-              <th className="text-right px-3 py-2 font-medium text-gray-700">Amount</th>
+              <th className="text-right px-3 py-2 font-medium text-gray-700 w-28">
+                Amount
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -151,10 +153,10 @@ function LedgerTable({ title, section, accentClass }) {
                   </td>
                   <td className="px-3 py-2">{row.description || "—"}</td>
                   <td className="px-3 py-2">{row.category || "—"}</td>
-                  <td className="px-3 py-2 whitespace-pre-wrap">
+                  <td className="px-3 py-2 whitespace-pre-wrap break-words max-w-[14rem] align-top">
                     {row.investGreeceNotes || "—"}
                   </td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                  <td className="px-3 py-2 text-right whitespace-nowrap align-top">
                     {Number(row.amount).toLocaleString(undefined, {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
