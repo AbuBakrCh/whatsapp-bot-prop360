@@ -389,16 +389,16 @@ export default function PropertyCashflowLedger({ ledgerType = "our" }) {
         </div>
       )}
 
+      {isClientLedger && ledger?.summary && (
+        <ClientLedgerSummary summary={ledger.summary} />
+      )}
+
       {ledger && (
         <ActivitiesTable
           activities={ledger.activities}
           onPageChange={handleActivityPageChange}
           loading={activitiesLoading}
         />
-      )}
-
-      {isClientLedger && ledger?.summary && (
-        <ClientLedgerSummary summary={ledger.summary} />
       )}
     </div>
   );

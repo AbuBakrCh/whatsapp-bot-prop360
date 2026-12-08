@@ -922,6 +922,14 @@ def build_ledger_excel(ledger: dict) -> bytes:
         ]
     )
 
+    summary = ledger.get("summary") or {}
+    summary_lines = summary.get("lines") or []
+    if summary_lines:
+        rows.append([""] * excel_width)
+        rows.append(["SUMMARY"] + [""] * (excel_width - 1))
+        for line in summary_lines:
+            rows.append([line] + [""] * (excel_width - 1))
+
     activity_rows = ledger.get("activities", {}).get("rows", [])
     rows.append([""] * excel_width)
     rows.append(["ACTIVITIES"] + [""] * (excel_width - 1))
@@ -935,14 +943,6 @@ def build_ledger_excel(ledger: dict) -> bytes:
             ]
             + [""] * (excel_width - 3)
         )
-
-    summary = ledger.get("summary") or {}
-    summary_lines = summary.get("lines") or []
-    if summary_lines:
-        rows.append([""] * excel_width)
-        rows.append(["SUMMARY"] + [""] * (excel_width - 1))
-        for line in summary_lines:
-            rows.append([line] + [""] * (excel_width - 1))
 
     sheet_name = ledger_label[:31] if ledger_label else "Ledger"
     buffer = io.BytesIO()
