@@ -4,11 +4,11 @@ import PropertyCashflowLedger from './PropertyCashflowLedger'
 
 export default function MyLedger() {
   return (
-    <PageShell title="MY LEDGER" maxWidthClass="max-w-screen-2xl">
+    <PageShell title="Client's Ledger" maxWidthClass="max-w-screen-2xl">
       <PageIntro
-        eyebrow="MY LEDGER"
-        title="Cashflow report"
-        description="Same as OUR LEDGER, excluding Third Party Invoice cashflows."
+        eyebrow="Client's Ledger"
+        title="Client-facing balance view"
+        description="Show what the client has been invoiced, what they have paid Solomon, and what they still owe."
       />
       <ToolPanel className="animate-welcome-rise">
         <PropertyCashflowLedger ledgerType="my" />

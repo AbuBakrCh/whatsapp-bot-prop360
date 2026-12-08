@@ -33,14 +33,14 @@ const sections = [
   },
   {
     to: '/ledger',
-    label: 'OUR LEDGER',
-    description: 'All property cashflows and finances',
+    label: 'Our Ledger (Solomon)',
+    description: 'Internal ledger for client money flow and supplier payments',
     icon: BookOpen,
   },
   {
     to: '/my-ledger',
-    label: 'MY LEDGER',
-    description: 'Cashflows excluding Third Party Invoices',
+    label: "Client's Ledger",
+    description: 'Client invoices and payments owed to Solomon',
     icon: BookOpen,
   },
   {

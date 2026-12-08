@@ -98,6 +98,21 @@ function ActivitiesTable({ activities, onPageChange, loading }) {
   );
 }
 
+function ClientLedgerSummary({ summary }) {
+  if (!summary?.lines?.length) return null;
+
+  return (
+    <div className="w-full mt-8 rounded-lg border border-slate-200 bg-slate-50 px-5 py-4">
+      <h3 className="text-lg font-semibold text-gray-800 mb-3">Summary</h3>
+      <div className="space-y-3 text-sm text-gray-800 leading-relaxed">
+        {summary.lines.map((line, index) => (
+          <p key={`${index}-${line}`}>{line}</p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function LedgerTable({ title, section, accentClass }) {
   const rows = section?.transactions || [];
   const sum = section?.sum ?? 0;
@@ -192,13 +207,18 @@ export default function PropertyCashflowLedger({ ledgerType = "our" }) {
   const [exporting, setExporting] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
 
-  const isMyLedger = ledgerType === "my";
-  const ledgerLabel = isMyLedger ? "MY LEDGER" : "OUR LEDGER";
+  const isClientLedger = ledgerType === "my";
+  const ledgerLabel = isClientLedger
+    ? "Client's Ledger"
+    : "Our Ledger (Solomon)";
   const groupLabel = groupType === "contact" ? "Contact" : "Property";
   const idPlaceholder =
     groupType === "contact"
       ? "Contact ID (e.g. 9588492740070648)"
       : "Property ID (e.g. 7279970513734244)";
+  const ledgerHelp = isClientLedger
+    ? "Left (Debit): client invoices. Right (Credit): incoming payments from the client. Outgoing payments and third-party invoices are excluded."
+    : "Left (Debit): incoming payments, accruals, and invoices. Right (Credit): outgoing payments and negative accruals. Third-party supplier invoices appear only here.";
 
   const loadLedger = async (
     trimmedId,
@@ -281,14 +301,11 @@ export default function PropertyCashflowLedger({ ledgerType = "our" }) {
   };
 
   return (
-    <div className="max-w-6xl mx-auto mt-10 bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+    <div className="w-full mx-auto mt-10 bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
       <h2 className="text-2xl font-bold text-gray-800 mb-4">{ledgerLabel}</h2>
       <p className="text-sm text-gray-600 mb-4">
-        Group outgoing/incoming payment transactions and related activities by property
-        or contact ID (the value after the pipe in the relevant field).
-        {isMyLedger
-          ? " Third Party Invoice cashflows are excluded."
-          : ""}
+        {ledgerHelp} Group by property or contact ID (the value after the pipe
+        in the relevant field).
       </p>
 
       <div className="flex flex-col sm:flex-row gap-3 mb-4">
@@ -360,13 +377,13 @@ export default function PropertyCashflowLedger({ ledgerType = "our" }) {
       {ledger && (
         <div className="flex flex-col lg:flex-row gap-6">
           <LedgerTable
-            title="Incoming Payment"
-            section={ledger.credit}
+            title="Debit"
+            section={ledger.debit}
             accentClass="text-green-700"
           />
           <LedgerTable
-            title="Outgoing Payment"
-            section={ledger.debit}
+            title="Credit"
+            section={ledger.credit}
             accentClass="text-red-700"
           />
         </div>
@@ -378,6 +395,10 @@ export default function PropertyCashflowLedger({ ledgerType = "our" }) {
           onPageChange={handleActivityPageChange}
           loading={activitiesLoading}
         />
+      )}
+
+      {isClientLedger && ledger?.summary && (
+        <ClientLedgerSummary summary={ledger.summary} />
       )}
     </div>
   );
