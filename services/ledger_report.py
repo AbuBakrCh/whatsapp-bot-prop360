@@ -729,6 +729,7 @@ def resolve_client_ledger_side(
     """
     Client's Ledger — ledger_rules.xlsx + clarifications:
     - Qualified incoming (company receiver + sender=client + ref) → right
+    - Outgoing with trx sender = client + ref → right
     - Skip incoming when trx sender is our company and receiver empty/≠ query
     - Invoice + Accrual + non-third-party → left
     - Water/Electricity/Expense List accruals → left
@@ -764,6 +765,15 @@ def resolve_client_ledger_side(
         ):
             return SIDE_CREDIT
         return None
+
+    if (
+        is_outgoing_payment(payment_direction)
+        and amount > 0
+        and match_contact_id
+        and sender_id == match_contact_id
+        and trx_ref_is_present(trx_ref_nr)
+    ):
+        return SIDE_CREDIT
 
     doc_type = str(document_type or "").strip().lower()
     if (

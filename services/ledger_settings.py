@@ -30,7 +30,7 @@ from services.ledger_report import (
 
 SETTINGS_COLLECTION = "ledger_settings"
 # Bump when sheet-derived default rules change so existing DBs refresh.
-DEFAULT_SEED_VERSION = 7
+DEFAULT_SEED_VERSION = 8
 
 DEFAULT_CONTACT_MATCH_FIELDS = [MATCH_FIELD_CONTACT]
 DEFAULT_PROPERTY_MATCH_FIELDS = [MATCH_FIELD_PROPERTY]
@@ -391,6 +391,16 @@ def _default_client_setting() -> dict[str, Any]:
                     [
                         _cond("paymentDirection", "contains", "incoming"),
                         _cond("trxReceiver", "pid_in_payment_receivers"),
+                        _cond("trxSender", "matches_query_contact"),
+                        _cond("trxRefNr", "is_present"),
+                    ]
+                ),
+            ),
+            _rule(
+                "Outgoing payment by client",
+                _positive(
+                    [
+                        _cond("paymentDirection", "contains", "outgoing"),
                         _cond("trxSender", "matches_query_contact"),
                         _cond("trxRefNr", "is_present"),
                     ]
