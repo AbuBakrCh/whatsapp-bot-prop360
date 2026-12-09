@@ -25,6 +25,10 @@ FIELD_CATEGORY = "field-1780751488281-e84mgqaeo"
 FIELD_INVEST_GREECE_NOTES = "field-1757605632930-2hfg96qgr"
 FIELD_INVOICE_SOURCE = "field-1783317314494-7wrh0uzes"
 FIELD_CASHFLOW_CONTACT = "field-1761124961032-67lj21506"
+FIELD_DOCUMENT_TYPE = "field-1758699529035-xp7lumgx5"
+FIELD_TRX_RECEIVER = "field-1758478869002-dpm43pot3"
+FIELD_TRX_SENDER = "field-1757605635397-x9kecghp5"  # Trx Sender (Who pays the money)
+FIELD_TRX_REF_NO = "field-1757604618017-q2mtvmiqp"
 
 GROUP_TYPE_PROPERTY = "property"
 GROUP_TYPE_CONTACT = "contact"
@@ -39,6 +43,41 @@ THIRD_PARTY_INVOICE = "third party invoice"
 CATEGORY_ACCRUAL = "accrual"
 SIDE_DEBIT = "debit"  # left
 SIDE_CREDIT = "credit"  # right
+
+# Company accounts that receive/send money (Solomon Deco/United/Partners, KNS, Kostas)
+OUR_COMPANY_PIDS = frozenset(
+    {
+        "8723074685083902",  # Solomon Deco
+        "1411189864006583",  # Solomon United
+        "4045235964447361",  # Solomon Partners
+        "5488201415824626",  # KNS
+        "9608276816853062",  # Kostas
+    }
+)
+# Client's Ledger incoming receivers (sheet lists these four; no Kostas)
+CLIENT_PAYMENT_RECEIVER_PIDS = frozenset(
+    {
+        "8723074685083902",  # Solomon Deco
+        "1411189864006583",  # Solomon United
+        "4045235964447361",  # Solomon Partners
+        "5488201415824626",  # KNS
+    }
+)
+# Invoice Source values that mean "our company" on Solomon ledger
+OUR_COMPANY_INVOICE_SOURCES = frozenset(
+    {
+        "solomon invoice",
+        "partners",
+    }
+)
+# Accrual document types shown on Client's Ledger (left)
+CLIENT_LEDGER_ACCRUAL_DOC_TYPES = frozenset(
+    {
+        "water bill",
+        "electricity bill",
+        "expense list",
+    }
+)
 
 ACTIVITY_INDICATOR = "custom-wyey07pb7"
 ACTIVITY_FORM_URL_TEMPLATE = (
@@ -320,6 +359,92 @@ def is_client_invoice(invoice_source: Any) -> bool:
     return not is_third_party_invoice(text)
 
 
+def is_zero_amount(amount: float) -> bool:
+    return abs(float(amount or 0)) < 1e-9
+
+
+def is_our_company_pid(pid: str | None) -> bool:
+    return bool(pid) and str(pid).strip() in OUR_COMPANY_PIDS
+
+
+def is_client_payment_receiver_pid(pid: str | None) -> bool:
+    return bool(pid) and str(pid).strip() in CLIENT_PAYMENT_RECEIVER_PIDS
+
+
+def is_our_company_invoice_source(invoice_source: Any) -> bool:
+    """Solomon Invoice / Partners, or invoice source text containing a company PID."""
+    text = str(invoice_source or "").strip()
+    if not text:
+        return False
+    lowered = text.lower()
+    if lowered in OUR_COMPANY_INVOICE_SOURCES:
+        return True
+    return any(pid in text for pid in OUR_COMPANY_PIDS)
+
+
+def matches_client_ledger_accrual_doc(document_type: Any, description: Any) -> bool:
+    """Water Bill / Electricity Bill / Expense List — match Document Type."""
+    doc = str(document_type or "").strip().lower()
+    desc = str(description or "").strip().lower()
+    if doc in CLIENT_LEDGER_ACCRUAL_DOC_TYPES:
+        return True
+    for label in CLIENT_LEDGER_ACCRUAL_DOC_TYPES:
+        if label == desc or label in desc:
+            return True
+    return False
+
+
+def flip_ledger_side(side: str | None) -> str | None:
+    if side == SIDE_DEBIT:
+        return SIDE_CREDIT
+    if side == SIDE_CREDIT:
+        return SIDE_DEBIT
+    return None
+
+
+def trx_ref_is_present(trx_ref_nr: Any) -> bool:
+    return bool(str(trx_ref_nr or "").strip())
+
+
+def resolve_client_match_contact_id(
+    *,
+    cashflow_contact: Any,
+    query_contact_id: str | None,
+) -> str:
+    """Contact id that must match Trx Sender for payment inclusion rules."""
+    if query_contact_id:
+        return str(query_contact_id).strip()
+    return (extract_piped_id(cashflow_contact) or "").strip()
+
+
+def is_qualified_incoming_to_company(
+    *,
+    payment_direction: Any,
+    trx_receiver: Any,
+    trx_sender: Any,
+    trx_ref_nr: Any,
+    match_contact_id: str,
+    allowed_receiver_pids: frozenset[str],
+) -> bool:
+    """
+    Incoming payment where:
+    - receiver is one of our company accounts
+    - trx sender (who pays) matches the client contact id
+    - trx ref is not empty
+    """
+    if not is_incoming_payment(payment_direction):
+        return False
+    if not trx_ref_is_present(trx_ref_nr):
+        return False
+    if not match_contact_id:
+        return False
+    receiver_id = extract_piped_id(trx_receiver)
+    sender_id = extract_piped_id(trx_sender)
+    if not receiver_id or receiver_id not in allowed_receiver_pids:
+        return False
+    return sender_id == match_contact_id
+
+
 def normalize_ledger_type(value: Any) -> str:
     text = str(value or "").strip().lower()
     if text in (LEDGER_TYPE_OUR, LEDGER_TYPE_MY):
@@ -330,56 +455,138 @@ def normalize_ledger_type(value: Any) -> str:
 def resolve_our_ledger_side(
     *,
     payment_direction: Any,
-    debit_credit: Any,
     category: Any,
     amount: float,
     invoice_source: Any = None,
+    document_type: Any = None,
+    description: Any = None,
+    trx_receiver: Any = None,
+    trx_sender: Any = None,
+    trx_ref_nr: Any = None,
+    cashflow_contact: Any = None,
+    query_contact_id: str | None = None,
 ) -> str | None:
     """
-    Our Ledger (Solomon):
-    - Incoming payment → left (debit)
-    - Outgoing payment → right (credit)
-    - Accrual with negative amount → right (credit)
-    - Accruals (default), invoices, third-party invoices → left (debit)
+    Our Ledger (Solomon) — our_ledger_solomon.xlsx + clarifications:
+    - Qualified incoming (company receiver + sender=client + ref) → left
+    - Outgoing with trx sender = our company → right
+    - Third-party accruals/invoices → left
+    - Our-company invoices (Solomon Invoice / Partners / company PID) → right
+    - Other non-third-party invoices → left
+    - Plain accruals → left
+    - Zero excluded; negatives flip side
     """
-    payment_side = normalize_payment_direction(payment_direction)
-    if payment_side:
-        return payment_side
+    if is_zero_amount(amount):
+        return None
 
-    if is_accrual_category(category) and amount < 0:
-        return SIDE_CREDIT
+    base_side: str | None = None
+    doc_type = str(document_type or "").strip().lower()
+    match_contact_id = resolve_client_match_contact_id(
+        cashflow_contact=cashflow_contact,
+        query_contact_id=query_contact_id,
+    )
 
-    has_invoice = bool(str(invoice_source or "").strip())
-    if (
-        normalize_debit_credit(debit_credit)
-        or is_accrual_category(category)
-        or has_invoice
-    ):
-        return SIDE_DEBIT
-    return None
+    if is_incoming_payment(payment_direction):
+        if is_qualified_incoming_to_company(
+            payment_direction=payment_direction,
+            trx_receiver=trx_receiver,
+            trx_sender=trx_sender,
+            trx_ref_nr=trx_ref_nr,
+            match_contact_id=match_contact_id,
+            allowed_receiver_pids=OUR_COMPANY_PIDS,
+        ):
+            base_side = SIDE_DEBIT
+    elif is_outgoing_payment(payment_direction):
+        sender_id = extract_piped_id(trx_sender)
+        if is_our_company_pid(sender_id):
+            base_side = SIDE_CREDIT
+    elif is_accrual_category(category):
+        if is_our_company_invoice_source(invoice_source):
+            base_side = SIDE_CREDIT
+        elif is_third_party_invoice(invoice_source):
+            base_side = SIDE_DEBIT
+        elif is_client_invoice(invoice_source):
+            # Any other non-third-party invoice source → left
+            base_side = SIDE_DEBIT
+        elif doc_type == "invoice" and not str(invoice_source or "").strip():
+            base_side = SIDE_DEBIT
+        elif not str(invoice_source or "").strip():
+            base_side = SIDE_DEBIT
+
+    if base_side and amount < 0:
+        return flip_ledger_side(base_side)
+    return base_side
 
 
 def resolve_client_ledger_side(
     *,
     payment_direction: Any,
+    category: Any,
+    amount: float,
     invoice_source: Any = None,
+    document_type: Any = None,
+    description: Any = None,
+    trx_receiver: Any = None,
+    trx_sender: Any = None,
+    trx_ref_nr: Any = None,
+    cashflow_contact: Any = None,
+    query_contact_id: str | None = None,
 ) -> str | None:
     """
-    Client's Ledger:
-    - Client invoices (non-third-party) → left (debit)
-    - Incoming payments from client → right (credit)
-    - Third-party invoices → excluded
-    - Outgoing payments → excluded
-    - Accruals and other non-invoice entries → excluded
+    Client's Ledger — ledger_rules.xlsx + clarifications:
+    - Qualified incoming (company receiver + sender=client + ref) → right
+    - Skip incoming when trx sender is our company and receiver empty/≠ query
+    - Invoice + Accrual + non-third-party → left
+    - Water/Electricity/Expense List accruals → left
+    - Third-party invoices and zeros excluded
     """
+    if is_zero_amount(amount):
+        return None
+
     if is_third_party_invoice(invoice_source):
         return None
-    if is_outgoing_payment(payment_direction):
+
+    match_contact_id = resolve_client_match_contact_id(
+        cashflow_contact=cashflow_contact,
+        query_contact_id=query_contact_id,
+    )
+    query_id = str(query_contact_id).strip() if query_contact_id else ""
+    sender_id = extract_piped_id(trx_sender)
+    receiver_id = extract_piped_id(trx_receiver)
+
+    if is_incoming_payment(payment_direction) and amount > 0:
+        # Skip: our company paid, and receiver empty or not the queried contact
+        if is_our_company_pid(sender_id):
+            if not receiver_id or (query_id and receiver_id != query_id):
+                return None
+
+        if is_qualified_incoming_to_company(
+            payment_direction=payment_direction,
+            trx_receiver=trx_receiver,
+            trx_sender=trx_sender,
+            trx_ref_nr=trx_ref_nr,
+            match_contact_id=match_contact_id,
+            allowed_receiver_pids=CLIENT_PAYMENT_RECEIVER_PIDS,
+        ):
+            return SIDE_CREDIT
         return None
-    if is_incoming_payment(payment_direction):
-        return SIDE_CREDIT
-    if is_client_invoice(invoice_source):
+
+    doc_type = str(document_type or "").strip().lower()
+    if (
+        amount > 0
+        and is_accrual_category(category)
+        and doc_type == "invoice"
+        and is_client_invoice(invoice_source)
+    ):
         return SIDE_DEBIT
+
+    if (
+        amount > 0
+        and is_accrual_category(category)
+        and matches_client_ledger_accrual_doc(document_type, description)
+    ):
+        return SIDE_DEBIT
+
     return None
 
 
@@ -390,20 +597,42 @@ def resolve_ledger_side(
     category: Any,
     amount: float,
     invoice_source: Any = None,
+    document_type: Any = None,
+    description: Any = None,
+    trx_receiver: Any = None,
+    trx_sender: Any = None,
+    trx_ref_nr: Any = None,
+    cashflow_contact: Any = None,
+    query_contact_id: str | None = None,
     ledger_type: str = LEDGER_TYPE_OUR,
 ) -> str | None:
     ledger_type = normalize_ledger_type(ledger_type)
     if ledger_type == LEDGER_TYPE_MY:
         return resolve_client_ledger_side(
             payment_direction=payment_direction,
+            category=category,
+            amount=amount,
             invoice_source=invoice_source,
+            document_type=document_type,
+            description=description,
+            trx_receiver=trx_receiver,
+            trx_sender=trx_sender,
+            trx_ref_nr=trx_ref_nr,
+            cashflow_contact=cashflow_contact,
+            query_contact_id=query_contact_id,
         )
     return resolve_our_ledger_side(
         payment_direction=payment_direction,
-        debit_credit=debit_credit,
         category=category,
         amount=amount,
         invoice_source=invoice_source,
+        document_type=document_type,
+        description=description,
+        trx_receiver=trx_receiver,
+        trx_sender=trx_sender,
+        trx_ref_nr=trx_ref_nr,
+        cashflow_contact=cashflow_contact,
+        query_contact_id=query_contact_id,
     )
 
 
@@ -526,6 +755,7 @@ def parse_cashflow_document(
     *,
     ledger_type: str = LEDGER_TYPE_OUR,
     skip_third_party_invoices: bool | None = None,
+    query_contact_id: str | None = None,
 ) -> dict | None:
     ledger_type = normalize_ledger_type(ledger_type)
     if skip_third_party_invoices is None:
@@ -544,6 +774,13 @@ def parse_cashflow_document(
         category=data.get(FIELD_CATEGORY),
         amount=amount,
         invoice_source=data.get(FIELD_INVOICE_SOURCE),
+        document_type=data.get(FIELD_DOCUMENT_TYPE),
+        description=data.get(FIELD_DESCRIPTION),
+        trx_receiver=data.get(FIELD_TRX_RECEIVER),
+        trx_sender=data.get(FIELD_TRX_SENDER),
+        trx_ref_nr=data.get(FIELD_TRX_REF_NO),
+        cashflow_contact=data.get(FIELD_CASHFLOW_CONTACT),
+        query_contact_id=query_contact_id,
         ledger_type=ledger_type,
     )
     if not entry_type:
@@ -627,7 +864,7 @@ def build_client_ledger_summary(ledger: dict) -> dict:
 
     lines = [
         f"You have sent us {format_euro_amount(total_sent)}.",
-        f"Your total invoices amount to {format_euro_amount(total_invoices)}.",
+        f"Your total invoices and charges amount to {format_euro_amount(total_invoices)}.",
         f"Your outstanding balance is {format_euro_amount(outstanding)}.",
     ]
     if outstanding > 0:
@@ -724,6 +961,7 @@ async def fetch_cashflow_transactions(
         "status": "active",
         field_key: {"$regex": piped_field_regex(group_id)},
     }
+    query_contact_id = group_id if group_type == GROUP_TYPE_CONTACT else None
 
     cursor = prop_db.formdatas.find(query).sort("_id", -1)
     transactions = []
@@ -746,7 +984,11 @@ async def fetch_cashflow_transactions(
             if extract_piped_id(data.get(FIELD_CASHFLOW_CONTACT)) != group_id:
                 continue
 
-        parsed = parse_cashflow_document(doc, ledger_type=ledger_type)
+        parsed = parse_cashflow_document(
+            doc,
+            ledger_type=ledger_type,
+            query_contact_id=query_contact_id,
+        )
         if parsed:
             transactions.append(parsed)
 

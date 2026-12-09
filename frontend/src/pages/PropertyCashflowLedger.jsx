@@ -217,8 +217,8 @@ export default function PropertyCashflowLedger({ ledgerType = "our" }) {
       ? "Contact ID (e.g. 9588492740070648)"
       : "Property ID (e.g. 7279970513734244)";
   const ledgerHelp = isClientLedger
-    ? "Left (Debit): client invoices. Right (Credit): incoming payments from the client. Outgoing payments and third-party invoices are excluded."
-    : "Left (Debit): incoming payments, accruals, and invoices. Right (Credit): outgoing payments and negative accruals. Third-party supplier invoices appear only here.";
+    ? "Left (Debit): client invoices and Water/Electricity/Expense List accruals. Right (Credit): incoming payments to Solomon/KNS where Trx Sender is the client and ref is set. Third-party invoices and zeros are excluded."
+    : "Left (Debit): qualified incoming payments and third-party/other charges. Right (Credit): outgoing paid by our companies, and Solomon Invoice/Partners. Negatives flip sides; zeros excluded.";
 
   const loadLedger = async (
     trimmedId,
