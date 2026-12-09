@@ -8,6 +8,8 @@ import ImportantLinks from './pages/ImportantLinks'
 import Spitogatos from "./pages/Spitogatos";
 import Ledger from "./pages/Ledger";
 import MyLedger from "./pages/MyLedger";
+import OurLedgerSettings from "./pages/OurLedgerSettings";
+import MyLedgerSettings from "./pages/MyLedgerSettings";
 import AccrualPaymentMatching from "./pages/AccrualPaymentMatching";
 import Groups from "./pages/Groups";
 import "./styles.css";
@@ -21,7 +23,9 @@ createRoot(document.getElementById("root")).render(
       <Route path="/important-links" element={<ImportantLinks />} />
       <Route path="/spitogatos" element={<Spitogatos />} />
       <Route path="/ledger" element={<Ledger />} />
+      <Route path="/ledger/settings" element={<OurLedgerSettings />} />
       <Route path="/my-ledger" element={<MyLedger />} />
+      <Route path="/my-ledger/settings" element={<MyLedgerSettings />} />
       <Route path="/cashflow-matching" element={<AccrualPaymentMatching />} />
       <Route path="/groups" element={<Groups />} />
     </Routes>

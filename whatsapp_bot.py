@@ -109,6 +109,15 @@ from services.ledger_report import (
     fetch_ledger_report,
     normalize_ledger_type,
 )
+from services.ledger_settings import (
+    create_ledger_setting,
+    delete_ledger_setting,
+    ensure_default_ledger_settings,
+    get_ledger_setting,
+    list_ledger_settings,
+    resolve_ledger_setting,
+    update_ledger_setting,
+)
 from services.incomplete_cashflows import (
     DEFAULT_PAGE_SIZE as INCOMPLETE_CF_PAGE_SIZE,
     get_incomplete_cashflows_for_user,
@@ -3351,6 +3360,63 @@ async def delete_timetables(payload: dict):
 
 
 
+
+@fastapi_app.get("/ledger-settings")
+async def ledger_settings_list(ledgerType: str | None = Query(None)):
+    await ensure_default_ledger_settings(db)
+    try:
+        settings = await list_ledger_settings(db, ledger_type=ledgerType)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"settings": settings}
+
+
+@fastapi_app.get("/ledger-settings/{setting_id}")
+async def ledger_settings_get(setting_id: str):
+    await ensure_default_ledger_settings(db)
+    try:
+        setting = await get_ledger_setting(db, setting_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"setting": setting}
+
+
+@fastapi_app.post("/ledger-settings")
+async def ledger_settings_create(payload: dict = Body(...)):
+    await ensure_default_ledger_settings(db)
+    try:
+        setting = await create_ledger_setting(db, payload)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"setting": setting}
+
+
+@fastapi_app.put("/ledger-settings/{setting_id}")
+async def ledger_settings_update(setting_id: str, payload: dict = Body(...)):
+    try:
+        setting = await update_ledger_setting(db, setting_id, payload)
+    except ValueError as e:
+        status = 404 if "not found" in str(e).lower() else 400
+        raise HTTPException(status_code=status, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"setting": setting}
+
+
+@fastapi_app.delete("/ledger-settings/{setting_id}")
+async def ledger_settings_delete(setting_id: str):
+    try:
+        await delete_ledger_setting(db, setting_id)
+    except ValueError as e:
+        status = 404 if "not found" in str(e).lower() else 400
+        raise HTTPException(status_code=status, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"ok": True}
+
+
 @fastapi_app.get("/cashflows/ledger")
 async def get_cashflow_ledger(
     propertyId: str | None = Query(None),
@@ -3358,6 +3424,7 @@ async def get_cashflow_ledger(
     activityPage: int = Query(1, ge=1),
     activityPageSize: int = Query(10, ge=1, le=100),
     ledgerType: str = Query(LEDGER_TYPE_OUR),
+    settingId: str | None = Query(None),
 ):
     try:
         if propertyId and contactId:
@@ -3375,13 +3442,18 @@ async def get_cashflow_ledger(
                 detail="Either propertyId or contactId is required.",
             )
 
+        ledger_type = normalize_ledger_type(ledgerType)
+        setting = await resolve_ledger_setting(
+            db, ledger_type=ledger_type, setting_id=settingId
+        )
         ledger = await fetch_ledger_report(
             prop_db,
             group_type,
             group_id,
             activity_page=activityPage,
             activity_page_size=activityPageSize,
-            ledger_type=normalize_ledger_type(ledgerType),
+            ledger_type=ledger_type,
+            setting=setting,
         )
         return ledger
     except ValueError as e:
@@ -3430,6 +3502,7 @@ async def export_cashflow_ledger(
     propertyId: str | None = Query(None),
     contactId: str | None = Query(None),
     ledgerType: str = Query(LEDGER_TYPE_OUR),
+    settingId: str | None = Query(None),
 ):
     try:
         if propertyId and contactId:
@@ -3448,12 +3521,16 @@ async def export_cashflow_ledger(
             )
 
         ledger_type = normalize_ledger_type(ledgerType)
+        setting = await resolve_ledger_setting(
+            db, ledger_type=ledger_type, setting_id=settingId
+        )
         ledger = await fetch_ledger_report(
             prop_db,
             group_type,
             group_id,
             include_all_activities=True,
             ledger_type=ledger_type,
+            setting=setting,
         )
         excel_bytes = build_ledger_excel(ledger)
         filename = f"{ledger_type}-ledger-report-{group_type}-{group_id}.xlsx"

@@ -389,6 +389,7 @@ export async function getCashflowLedger(
     activityPage = 1,
     activityPageSize = 10,
     ledgerType = "our",
+    settingId,
   } = {}
 ) {
   try {
@@ -397,6 +398,9 @@ export async function getCashflowLedger(
       params.contactId = groupId;
     } else {
       params.propertyId = groupId;
+    }
+    if (settingId) {
+      params.settingId = settingId;
     }
     const response = await axios.get(`${BASE}/cashflows/ledger`, { params });
     return response.data;
@@ -410,6 +414,7 @@ export async function exportCashflowLedger({
   groupType = "property",
   groupId,
   ledgerType = "our",
+  settingId,
 } = {}) {
   try {
     const params = { ledgerType };
@@ -417,6 +422,9 @@ export async function exportCashflowLedger({
       params.contactId = groupId;
     } else {
       params.propertyId = groupId;
+    }
+    if (settingId) {
+      params.settingId = settingId;
     }
     const response = await axios.get(`${BASE}/cashflows/ledger/export`, {
       params,
@@ -439,6 +447,64 @@ export async function exportCashflowLedger({
   }
 }
 
+export async function listLedgerSettings(ledgerType) {
+  try {
+    const params = {};
+    if (ledgerType) params.ledgerType = ledgerType;
+    const response = await axios.get(`${BASE}/ledger-settings`, { params });
+    return response.data?.settings || [];
+  } catch (err) {
+    console.error("Error listing ledger settings:", err);
+    throw err;
+  }
+}
+
+export async function getLedgerSetting(settingId) {
+  try {
+    const response = await axios.get(
+      `${BASE}/ledger-settings/${encodeURIComponent(settingId)}`
+    );
+    return response.data?.setting;
+  } catch (err) {
+    console.error("Error fetching ledger setting:", err);
+    throw err;
+  }
+}
+
+export async function createLedgerSetting(payload) {
+  try {
+    const response = await axios.post(`${BASE}/ledger-settings`, payload);
+    return response.data?.setting;
+  } catch (err) {
+    console.error("Error creating ledger setting:", err);
+    throw err;
+  }
+}
+
+export async function updateLedgerSetting(settingId, payload) {
+  try {
+    const response = await axios.put(
+      `${BASE}/ledger-settings/${encodeURIComponent(settingId)}`,
+      payload
+    );
+    return response.data?.setting;
+  } catch (err) {
+    console.error("Error updating ledger setting:", err);
+    throw err;
+  }
+}
+
+export async function deleteLedgerSetting(settingId) {
+  try {
+    const response = await axios.delete(
+      `${BASE}/ledger-settings/${encodeURIComponent(settingId)}`
+    );
+    return response.data;
+  } catch (err) {
+    console.error("Error deleting ledger setting:", err);
+    throw err;
+  }
+}
 export async function getAccrualPaymentMatches({
   accrualStartDate,
   accrualEndDate,

@@ -29,9 +29,65 @@ FIELD_DOCUMENT_TYPE = "field-1758699529035-xp7lumgx5"
 FIELD_TRX_RECEIVER = "field-1758478869002-dpm43pot3"
 FIELD_TRX_SENDER = "field-1757605635397-x9kecghp5"  # Trx Sender (Who pays the money)
 FIELD_TRX_REF_NO = "field-1757604618017-q2mtvmiqp"
+FIELD_INVOICE_ISSUER = "field-1763025141515-wp3fyie36"
+FIELD_INVOICE_RECIPIENT = "field-1763025146443-1t1qiizo0"
 
 GROUP_TYPE_PROPERTY = "property"
 GROUP_TYPE_CONTACT = "contact"
+
+# Setting keys that control which cashflow fields can attach a contact/property.
+MATCH_FIELD_CONTACT = "contact"
+MATCH_FIELD_PROPERTY = "property"
+MATCH_FIELD_INVOICE_ISSUER = "invoiceIssuer"
+MATCH_FIELD_INVOICE_RECIPIENT = "invoiceRecipient"
+MATCH_FIELD_TRX_SENDER = "trxSender"
+MATCH_FIELD_TRX_RECEIVER = "trxReceiver"
+
+MATCH_FIELD_OPTIONS: dict[str, dict[str, str]] = {
+    MATCH_FIELD_CONTACT: {
+        "field": FIELD_CASHFLOW_CONTACT,
+        "mode": "pid",
+        "label": "Contact",
+        "group": GROUP_TYPE_CONTACT,
+    },
+    MATCH_FIELD_INVOICE_ISSUER: {
+        "field": FIELD_INVOICE_ISSUER,
+        "mode": "name",
+        "label": "Invoice issuer",
+        "group": GROUP_TYPE_CONTACT,
+    },
+    MATCH_FIELD_INVOICE_RECIPIENT: {
+        "field": FIELD_INVOICE_RECIPIENT,
+        "mode": "name",
+        "label": "Invoice recipient",
+        "group": GROUP_TYPE_CONTACT,
+    },
+    MATCH_FIELD_TRX_SENDER: {
+        "field": FIELD_TRX_SENDER,
+        "mode": "pid",
+        "label": "Trx sender",
+        "group": GROUP_TYPE_CONTACT,
+    },
+    MATCH_FIELD_TRX_RECEIVER: {
+        "field": FIELD_TRX_RECEIVER,
+        "mode": "pid",
+        "label": "Trx receiver",
+        "group": GROUP_TYPE_CONTACT,
+    },
+    MATCH_FIELD_PROPERTY: {
+        "field": FIELD_PROPERTY,
+        "mode": "pid",
+        "label": "Property",
+        "group": GROUP_TYPE_PROPERTY,
+    },
+}
+ALLOWED_MATCH_FIELDS = frozenset(MATCH_FIELD_OPTIONS)
+CONTACT_MATCH_FIELD_KEYS = frozenset(
+    k for k, meta in MATCH_FIELD_OPTIONS.items() if meta["group"] == GROUP_TYPE_CONTACT
+)
+PROPERTY_MATCH_FIELD_KEYS = frozenset(
+    k for k, meta in MATCH_FIELD_OPTIONS.items() if meta["group"] == GROUP_TYPE_PROPERTY
+)
 
 LEDGER_TYPE_OUR = "our"
 LEDGER_TYPE_MY = "my"  # Client's Ledger (API value kept as "my")
@@ -188,6 +244,144 @@ def extract_property_name(
 def property_field_regex(property_id: str) -> str:
     escaped = re.escape(property_id)
     return rf"(?:\s|\\n|\r|\n)*\|\s*{escaped}\s*$"
+
+
+def _norm_match_text(value: Any) -> str:
+    text = str(value or "").strip()
+    text = text.replace("İ", "I").replace("ı", "i")
+    return text.casefold()
+
+
+def normalize_match_fields(
+    values: Any, allowed: frozenset[str] | None = None
+) -> list[str]:
+    allowed_keys = allowed or ALLOWED_MATCH_FIELDS
+    if values is None:
+        return []
+    if isinstance(values, str):
+        values = [values]
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in values or []:
+        key = str(raw or "").strip()
+        if key not in allowed_keys or key in seen:
+            continue
+        seen.add(key)
+        out.append(key)
+    return out
+
+
+def default_match_fields_for_group(group_type: str) -> list[str]:
+    if group_type == GROUP_TYPE_CONTACT:
+        return [MATCH_FIELD_CONTACT]
+    return [MATCH_FIELD_PROPERTY]
+
+
+def resolve_match_fields(
+    setting: dict | None, group_type: str
+) -> list[str]:
+    """
+    Fields used to attach a cashflow to the queried contact or property.
+    Contact and property lists are stored separately on the setting.
+    """
+    group_type = str(group_type or "").strip().lower()
+    setting = setting or {}
+
+    if group_type == GROUP_TYPE_CONTACT:
+        selected = normalize_match_fields(
+            setting.get("contactMatchFields"), CONTACT_MATCH_FIELD_KEYS
+        )
+        if not selected and setting.get("matchFields"):
+            selected = normalize_match_fields(
+                setting.get("matchFields"), CONTACT_MATCH_FIELD_KEYS
+            )
+        return selected or [MATCH_FIELD_CONTACT]
+
+    selected = normalize_match_fields(
+        setting.get("propertyMatchFields"), PROPERTY_MATCH_FIELD_KEYS
+    )
+    if not selected and setting.get("matchFields"):
+        selected = normalize_match_fields(
+            setting.get("matchFields"), PROPERTY_MATCH_FIELD_KEYS
+        )
+    return selected or [MATCH_FIELD_PROPERTY]
+
+
+def _name_field_matches(field_value: Any, group_name: str) -> bool:
+    hay = _norm_match_text(field_value)
+    needle = _norm_match_text(group_name)
+    if not hay or not needle or len(needle) < 2:
+        return False
+    return needle in hay or hay in needle
+
+
+def cashflow_matches_group(
+    data: dict,
+    *,
+    group_type: str,
+    group_id: str,
+    match_fields: list[str],
+    group_name: str = "",
+) -> bool:
+    """True if any configured match field links this cashflow to the group."""
+    group_id = str(group_id or "").strip()
+    if not group_id:
+        return False
+
+    for key in match_fields:
+        meta = MATCH_FIELD_OPTIONS.get(key)
+        if not meta:
+            continue
+        raw = data.get(meta["field"])
+        if meta["mode"] == "pid":
+            if extract_piped_id(raw) == group_id:
+                return True
+        elif group_name and _name_field_matches(raw, group_name):
+            return True
+    return False
+
+
+def build_match_field_query_clauses(
+    *,
+    group_type: str,
+    group_id: str,
+    match_fields: list[str],
+    group_name: str = "",
+) -> list[dict]:
+    """Mongo $or clauses for the configured match fields."""
+    group_id = str(group_id or "").strip()
+    clauses: list[dict] = []
+    for key in match_fields:
+        meta = MATCH_FIELD_OPTIONS.get(key)
+        if not meta:
+            continue
+        field_key = f"data.{meta['field']}"
+        if meta["mode"] == "pid":
+            clauses.append({field_key: {"$regex": piped_field_regex(group_id)}})
+        elif group_name.strip():
+            clauses.append(
+                {
+                    field_key: {
+                        "$regex": re.escape(group_name.strip()),
+                        "$options": "i",
+                    }
+                }
+            )
+    if not clauses:
+        # Safety fallback to legacy behaviour.
+        if group_type == GROUP_TYPE_CONTACT:
+            clauses.append(
+                {
+                    f"data.{FIELD_CASHFLOW_CONTACT}": {
+                        "$regex": piped_field_regex(group_id)
+                    }
+                }
+            )
+        else:
+            clauses.append(
+                {f"data.{FIELD_PROPERTY}": {"$regex": piped_field_regex(group_id)}}
+            )
+    return clauses
 
 
 def _pick_longer_property_name(current: str, candidate: str | None) -> str:
@@ -605,7 +799,26 @@ def resolve_ledger_side(
     cashflow_contact: Any = None,
     query_contact_id: str | None = None,
     ledger_type: str = LEDGER_TYPE_OUR,
+    setting: dict | None = None,
 ) -> str | None:
+    if setting is not None:
+        from services.ledger_settings import evaluate_setting_side
+
+        return evaluate_setting_side(
+            setting,
+            payment_direction=payment_direction,
+            category=category,
+            amount=amount,
+            invoice_source=invoice_source,
+            document_type=document_type,
+            description=description,
+            trx_receiver=trx_receiver,
+            trx_sender=trx_sender,
+            trx_ref_nr=trx_ref_nr,
+            cashflow_contact=cashflow_contact,
+            query_contact_id=query_contact_id,
+        )
+
     ledger_type = normalize_ledger_type(ledger_type)
     if ledger_type == LEDGER_TYPE_MY:
         return resolve_client_ledger_side(
@@ -756,10 +969,14 @@ def parse_cashflow_document(
     ledger_type: str = LEDGER_TYPE_OUR,
     skip_third_party_invoices: bool | None = None,
     query_contact_id: str | None = None,
+    setting: dict | None = None,
 ) -> dict | None:
     ledger_type = normalize_ledger_type(ledger_type)
+    # Settings excludeRules own third-party filtering when a setting is applied.
     if skip_third_party_invoices is None:
-        skip_third_party_invoices = ledger_type == LEDGER_TYPE_MY
+        skip_third_party_invoices = (
+            setting is None and ledger_type == LEDGER_TYPE_MY
+        )
 
     data = doc.get("data") or {}
     if skip_third_party_invoices and is_third_party_invoice(
@@ -782,6 +999,7 @@ def parse_cashflow_document(
         cashflow_contact=data.get(FIELD_CASHFLOW_CONTACT),
         query_contact_id=query_contact_id,
         ledger_type=ledger_type,
+        setting=setting,
     )
     if not entry_type:
         return None
@@ -948,24 +1166,33 @@ async def fetch_cashflow_transactions(
     group_id: str,
     *,
     ledger_type: str = LEDGER_TYPE_OUR,
+    setting: dict | None = None,
 ) -> tuple[list[dict], str]:
     ledger_type = normalize_ledger_type(ledger_type)
     group_id = str(group_id).strip()
-    if group_type == GROUP_TYPE_CONTACT:
-        field_key = f"data.{FIELD_CASHFLOW_CONTACT}"
-    else:
-        field_key = f"data.{FIELD_PROPERTY}"
+    match_fields = resolve_match_fields(setting, group_type)
+    query_contact_id = group_id if group_type == GROUP_TYPE_CONTACT else None
+
+    # Name needed for invoice issuer/recipient matching when grouping by contact.
+    group_name = await lookup_group_name(prop_db, group_type, group_id)
+    needs_name = any(
+        MATCH_FIELD_OPTIONS.get(k, {}).get("mode") == "name" for k in match_fields
+    )
+    match_name = group_name if (group_type == GROUP_TYPE_CONTACT and needs_name) else ""
 
     query = {
         "indicator": CASHFLOW_INDICATOR,
         "status": "active",
-        field_key: {"$regex": piped_field_regex(group_id)},
+        "$or": build_match_field_query_clauses(
+            group_type=group_type,
+            group_id=group_id,
+            match_fields=match_fields,
+            group_name=match_name,
+        ),
     }
-    query_contact_id = group_id if group_type == GROUP_TYPE_CONTACT else None
 
     cursor = prop_db.formdatas.find(query).sort("_id", -1)
     transactions = []
-    group_name = ""
 
     async for doc in cursor:
         data = doc.get("data") or {}
@@ -980,20 +1207,24 @@ async def fetch_cashflow_transactions(
                 extract_piped_label(data.get(FIELD_PROPERTY), group_id),
             )
 
-        if group_type == GROUP_TYPE_CONTACT:
-            if extract_piped_id(data.get(FIELD_CASHFLOW_CONTACT)) != group_id:
-                continue
+        if not cashflow_matches_group(
+            data,
+            group_type=group_type,
+            group_id=group_id,
+            match_fields=match_fields,
+            group_name=match_name or group_name,
+        ):
+            continue
 
         parsed = parse_cashflow_document(
             doc,
             ledger_type=ledger_type,
             query_contact_id=query_contact_id,
+            setting=setting,
         )
         if parsed:
             transactions.append(parsed)
 
-    resolved_name = await lookup_group_name(prop_db, group_type, group_id)
-    group_name = _pick_longer_property_name(group_name, resolved_name)
     return transactions, group_name
 
 
@@ -1016,6 +1247,7 @@ async def fetch_ledger_report(
     activity_page_size: int = DEFAULT_ACTIVITY_PAGE_SIZE,
     include_all_activities: bool = False,
     ledger_type: str = LEDGER_TYPE_OUR,
+    setting: dict | None = None,
 ) -> dict:
     group_type = str(group_type).strip().lower()
     group_id = str(group_id).strip()
@@ -1030,6 +1262,7 @@ async def fetch_ledger_report(
         group_type,
         group_id,
         ledger_type=ledger_type,
+        setting=setting,
     )
     all_activities = await fetch_activities(prop_db, group_type, group_id)
 
@@ -1037,6 +1270,9 @@ async def fetch_ledger_report(
     ledger = _apply_group_metadata(ledger, group_type, group_id, group_name)
     ledger["ledgerType"] = ledger_type
     ledger["ledgerLabel"] = ledger_type_label(ledger_type)
+    if setting:
+        ledger["settingId"] = setting.get("id")
+        ledger["settingName"] = setting.get("name")
     ledger["transactionCount"] = len(transactions)
     ledger["activityCount"] = len(all_activities)
     if ledger_type == LEDGER_TYPE_MY:
