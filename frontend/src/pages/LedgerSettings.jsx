@@ -67,8 +67,25 @@ const CONDITION_OPERATORS = [
   },
 ];
 
-const EMPTY_CONDITION = { field: "category", op: "equals", value: "" };
-const EMPTY_RULE = { label: "", conditions: [{ ...EMPTY_CONDITION }] };
+const CATEGORY_VALUES = [
+  { value: "accrual", label: "accrual" },
+  { value: "payment", label: "payment" },
+];
+
+const PAYMENT_DIRECTION_VALUES = [
+  { value: "Incoming Payment", label: "Incoming Payment" },
+  { value: "Outgoing Payment", label: "Outgoing Payment" },
+];
+
+const EMPTY_CONDITION = { field: "category", op: "equals", value: "accrual" };
+const EMPTY_RULE = { id: "", label: "", conditions: [{ ...EMPTY_CONDITION }] };
+
+function normalizePaymentDirectionValue(value) {
+  const text = String(value || "").trim().toLowerCase();
+  if (text.includes("outgoing")) return "Outgoing Payment";
+  if (text.includes("incoming")) return "Incoming Payment";
+  return "Incoming Payment";
+}
 
 const CONTACT_MATCH_OPTIONS = [
   { value: "contact", label: "Contact" },
@@ -117,6 +134,20 @@ function formatConditionValue(value) {
   return String(value);
 }
 
+function formatConditionForForm(condition) {
+  const field = condition.field || "category";
+  const op = condition.op || "equals";
+  let value = formatConditionValue(condition.value);
+  if (
+    field === "paymentDirection" &&
+    op !== "in" &&
+    op !== "not_in"
+  ) {
+    value = normalizePaymentDirectionValue(value);
+  }
+  return { field, op, value };
+}
+
 function settingToForm(setting) {
   return {
     name: setting.name || "",
@@ -143,54 +174,49 @@ function settingToForm(setting) {
       setting.paymentReceiverPids
     ),
     excludeRules: (setting.excludeRules || []).map((rule) => ({
+      id: rule.id || "",
       label: rule.label || "",
-      conditions: (rule.conditions || []).map((c) => ({
-        field: c.field || "category",
-        op: c.op || "equals",
-        value: formatConditionValue(c.value),
-      })),
+      conditions: (rule.conditions || []).map(formatConditionForForm),
     })),
     leftRules: (setting.leftRules || []).map((rule) => ({
+      id: rule.id || "",
       label: rule.label || "",
-      conditions: (rule.conditions || []).map((c) => ({
-        field: c.field || "category",
-        op: c.op || "equals",
-        value: formatConditionValue(c.value),
-      })),
+      conditions: (rule.conditions || []).map(formatConditionForForm),
     })),
     rightRules: (setting.rightRules || []).map((rule) => ({
+      id: rule.id || "",
       label: rule.label || "",
-      conditions: (rule.conditions || []).map((c) => ({
-        field: c.field || "category",
-        op: c.op || "equals",
-        value: formatConditionValue(c.value),
-      })),
+      conditions: (rule.conditions || []).map(formatConditionForForm),
     })),
   };
 }
 
 function formToPayload(form) {
   const mapRules = (rules) =>
-    (rules || []).map((rule) => ({
-      label: rule.label || "",
-      conditions: (rule.conditions || []).map((c) => {
-        const opMeta = CONDITION_OPERATORS.find((o) => o.value === c.op);
-        const needsValue = opMeta?.needsValue !== false;
-        let value = c.value;
-        if (!needsValue) {
-          value = null;
-        } else if (c.op === "in" || c.op === "not_in") {
-          value = String(c.value || "")
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
-        } else if (c.op === "gt" || c.op === "lt") {
-          const num = Number(String(c.value).replace(",", "."));
-          value = Number.isFinite(num) ? num : c.value;
-        }
-        return { field: c.field, op: c.op, value };
-      }),
-    }));
+    (rules || []).map((rule) => {
+      const payload = {
+        label: rule.label || "",
+        conditions: (rule.conditions || []).map((c) => {
+          const opMeta = CONDITION_OPERATORS.find((o) => o.value === c.op);
+          const needsValue = opMeta?.needsValue !== false;
+          let value = c.value;
+          if (!needsValue) {
+            value = null;
+          } else if (c.op === "in" || c.op === "not_in") {
+            value = String(c.value || "")
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean);
+          } else if (c.op === "gt" || c.op === "lt") {
+            const num = Number(String(c.value).replace(",", "."));
+            value = Number.isFinite(num) ? num : c.value;
+          }
+          return { field: c.field, op: c.op, value };
+        }),
+      };
+      if (rule.id) payload.id = rule.id;
+      return payload;
+    });
 
   return {
     name: form.name.trim(),
@@ -221,12 +247,48 @@ function formToPayload(form) {
 function ConditionEditor({ condition, onChange, onRemove }) {
   const opMeta = CONDITION_OPERATORS.find((o) => o.value === condition.op);
   const needsValue = opMeta?.needsValue !== false;
+  const isCategoryField = condition.field === "category";
+  const isPaymentDirectionField = condition.field === "paymentDirection";
+  const useFixedSelect =
+    needsValue &&
+    condition.op !== "in" &&
+    condition.op !== "not_in" &&
+    (isCategoryField || isPaymentDirectionField);
+
+  const fixedOptions = isPaymentDirectionField
+    ? PAYMENT_DIRECTION_VALUES
+    : CATEGORY_VALUES;
+  const fixedFallback = isPaymentDirectionField
+    ? "Incoming Payment"
+    : "accrual";
+  const fixedSelectValue = isPaymentDirectionField
+    ? normalizePaymentDirectionValue(condition.value)
+    : CATEGORY_VALUES.some((v) => v.value === condition.value)
+      ? condition.value
+      : "accrual";
+
+  const handleFieldChange = (field) => {
+    const next = { ...condition, field };
+    if (field === "category" && !CATEGORY_VALUES.some((v) => v.value === next.value)) {
+      next.value = "accrual";
+    }
+    if (field === "paymentDirection") {
+      next.value = normalizePaymentDirectionValue(next.value);
+    }
+    onChange(next);
+  };
+
+  const listPlaceholder = isCategoryField
+    ? "accrual, payment"
+    : isPaymentDirectionField
+      ? "Incoming Payment, Outgoing Payment"
+      : "Value";
 
   return (
     <div className="flex flex-col gap-2 rounded-md border border-slate-200 bg-white p-3 sm:flex-row sm:items-start">
       <select
         value={condition.field}
-        onChange={(e) => onChange({ ...condition, field: e.target.value })}
+        onChange={(e) => handleFieldChange(e.target.value)}
         className="border border-slate-300 rounded-md px-2 py-1.5 text-sm bg-white sm:w-44"
       >
         {CONDITION_FIELDS.map((f) => (
@@ -247,13 +309,27 @@ function ConditionEditor({ condition, onChange, onRemove }) {
         ))}
       </select>
       {needsValue ? (
-        <input
-          type="text"
-          value={condition.value ?? ""}
-          onChange={(e) => onChange({ ...condition, value: e.target.value })}
-          placeholder="Value"
-          className="flex-1 border border-slate-300 rounded-md px-2 py-1.5 text-sm"
-        />
+        useFixedSelect ? (
+          <select
+            value={fixedSelectValue || fixedFallback}
+            onChange={(e) => onChange({ ...condition, value: e.target.value })}
+            className="flex-1 border border-slate-300 rounded-md px-2 py-1.5 text-sm bg-white"
+          >
+            {fixedOptions.map((v) => (
+              <option key={v.value} value={v.value}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            type="text"
+            value={condition.value ?? ""}
+            onChange={(e) => onChange({ ...condition, value: e.target.value })}
+            placeholder={listPlaceholder}
+            className="flex-1 border border-slate-300 rounded-md px-2 py-1.5 text-sm"
+          />
+        )
       ) : (
         <span className="flex-1 text-sm text-slate-400 py-1.5">—</span>
       )}
@@ -316,7 +392,7 @@ function RuleListEditor({ title, description, rules, onChange }) {
                 </div>
               )}
               <div className="rounded-lg border border-slate-200 bg-white p-4">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-3">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-1">
                   <label className="text-sm font-medium text-slate-700 shrink-0">
                     Name
                   </label>
@@ -337,6 +413,15 @@ function RuleListEditor({ title, description, rules, onChange }) {
                     Delete rule
                   </button>
                 </div>
+                {rule.id ? (
+                  <p className="text-xs text-slate-500 mb-2 font-mono">
+                    Rule id: {rule.id}
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-400 mb-2">
+                    Rule id assigned on save.
+                  </p>
+                )}
                 <p className="text-xs text-slate-500 mb-2">
                   Conditions in this rule are AND.
                 </p>

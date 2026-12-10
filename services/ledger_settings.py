@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import secrets
 import unicodedata
 from datetime import datetime, timezone
 from typing import Any
@@ -30,7 +32,13 @@ from services.ledger_report import (
 
 SETTINGS_COLLECTION = "ledger_settings"
 # Bump when sheet-derived default rules change so existing DBs refresh.
-DEFAULT_SEED_VERSION = 8
+DEFAULT_SEED_VERSION = 10
+
+CATEGORY_CONDITION_VALUES = ("accrual", "payment")
+PAYMENT_DIRECTION_CONDITION_VALUES = (
+    "Incoming Payment",
+    "Outgoing Payment",
+)
 
 DEFAULT_CONTACT_MATCH_FIELDS = [MATCH_FIELD_CONTACT]
 DEFAULT_PROPERTY_MATCH_FIELDS = [MATCH_FIELD_PROPERTY]
@@ -104,8 +112,29 @@ def _cond(field: str, op: str, value: Any = None) -> dict[str, Any]:
     return {"field": field, "op": op, "value": value}
 
 
-def _rule(label: str, conditions: list[dict[str, Any]]) -> dict[str, Any]:
-    return {"label": label, "conditions": conditions}
+def _slugify_rule_id(label: str) -> str:
+    text = unicodedata.normalize("NFKD", str(label or ""))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    text = text.lower().strip()
+    text = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    return text[:48] or "rule"
+
+
+def _new_rule_id(label: str = "") -> str:
+    return f"{_slugify_rule_id(label)}-{secrets.token_hex(3)}"
+
+
+def _rule(
+    label: str,
+    conditions: list[dict[str, Any]],
+    *,
+    rule_id: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "id": str(rule_id or "").strip() or _new_rule_id(label),
+        "label": label,
+        "conditions": conditions,
+    }
 
 
 def _positive(conditions: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -129,6 +158,7 @@ def _mirror_opposite_side_rules(
     mirrored_right = list(right_rules)
 
     for rule in left_rules:
+        base_id = str(rule.get("id") or "").strip() or _slugify_rule_id(rule["label"])
         mirrored_right.append(
             _rule(
                 f"{rule['label']} with negative amount",
@@ -139,9 +169,11 @@ def _mirror_opposite_side_rules(
                         if not (c.get("field") == "amount")
                     ]
                 ),
+                rule_id=f"{base_id}-negative",
             )
         )
     for rule in right_rules:
+        base_id = str(rule.get("id") or "").strip() or _slugify_rule_id(rule["label"])
         mirrored_left.append(
             _rule(
                 f"{rule['label']} with negative amount",
@@ -152,6 +184,7 @@ def _mirror_opposite_side_rules(
                         if not (c.get("field") == "amount")
                     ]
                 ),
+                rule_id=f"{base_id}-negative",
             )
         )
     return mirrored_left, mirrored_right
@@ -166,21 +199,23 @@ def _default_solomon_setting() -> dict[str, Any]:
         "Incoming payment",
         _positive(
             [
-                _cond("paymentDirection", "contains", "incoming"),
+                _cond("paymentDirection", "contains", "Incoming Payment"),
                 _cond("trxReceiver", "pid_in_payment_receivers"),
                 _cond("trxSender", "matches_query_contact"),
                 _cond("trxRefNr", "is_present"),
             ]
         ),
+        rule_id="incoming-payment",
     )
     outgoing_right = _rule(
         "Outgoing payment",
         _positive(
             [
-                _cond("paymentDirection", "contains", "outgoing"),
+                _cond("paymentDirection", "contains", "Outgoing Payment"),
                 _cond("trxSender", "pid_in_company"),
             ]
         ),
+        rule_id="outgoing-payment",
     )
     accrual_third_left = _rule(
         "Accrual third party",
@@ -190,6 +225,7 @@ def _default_solomon_setting() -> dict[str, Any]:
                 _cond("invoiceSource", "contains", "third party"),
             ]
         ),
+        rule_id="accrual-third-party",
     )
     accrual_company_right = _rule(
         "Accrual company invoice source",
@@ -199,6 +235,7 @@ def _default_solomon_setting() -> dict[str, Any]:
                 _cond("invoiceSource", "contains_any_company_pid"),
             ]
         ),
+        rule_id="accrual-company-invoice-source",
     )
     invoice_other_left = _rule(
         "Invoice accrual all except third party",
@@ -210,6 +247,7 @@ def _default_solomon_setting() -> dict[str, Any]:
                 _cond("invoiceSource", "not_contains_any_company_pid"),
             ]
         ),
+        rule_id="invoice-accrual-except-third-party",
     )
     water_third_left = _rule(
         "Invoice water bill third party",
@@ -221,6 +259,7 @@ def _default_solomon_setting() -> dict[str, Any]:
                 _cond("invoiceSource", "contains", "third party"),
             ]
         ),
+        rule_id="invoice-water-bill-third-party",
     )
     elec_third_left = _rule(
         "Invoice electricity bill third party",
@@ -232,6 +271,7 @@ def _default_solomon_setting() -> dict[str, Any]:
                 _cond("invoiceSource", "contains", "third party"),
             ]
         ),
+        rule_id="invoice-electricity-bill-third-party",
     )
 
     left_rules = [
@@ -296,25 +336,28 @@ def _default_client_setting() -> dict[str, Any]:
                     _cond("amount", "is_positive"),
                     _cond("invoiceSource", "contains", "third party"),
                 ],
+                rule_id="exclude-third-party-invoice",
             ),
             _rule(
                 "Incoming from our companies with empty receiver",
                 [
-                    _cond("paymentDirection", "contains", "incoming"),
+                    _cond("paymentDirection", "contains", "Incoming Payment"),
                     _cond("amount", "is_positive"),
                     _cond("trxSender", "pid_in_company"),
                     _cond("trxReceiver", "is_empty"),
                 ],
+                rule_id="exclude-incoming-company-empty-receiver",
             ),
             _rule(
                 "Incoming from our companies when receiver is not the query contact",
                 [
-                    _cond("paymentDirection", "contains", "incoming"),
+                    _cond("paymentDirection", "contains", "Incoming Payment"),
                     _cond("amount", "is_positive"),
                     _cond("trxSender", "pid_in_company"),
                     _cond("trxReceiver", "is_present"),
                     _cond("trxReceiver", "not_matches_query_contact"),
                 ],
+                rule_id="exclude-incoming-company-other-receiver",
             ),
         ],
         "leftRules": [
@@ -328,6 +371,7 @@ def _default_client_setting() -> dict[str, Any]:
                         _cond("invoiceSource", "is_present"),
                     ]
                 ),
+                rule_id="client-invoice-accrual-except-third-party",
             ),
             _rule(
                 "Water bill",
@@ -337,6 +381,7 @@ def _default_client_setting() -> dict[str, Any]:
                         _cond("documentType", "equals", "water bill"),
                     ]
                 ),
+                rule_id="client-water-bill",
             ),
             _rule(
                 "Electricity bill",
@@ -346,6 +391,7 @@ def _default_client_setting() -> dict[str, Any]:
                         _cond("documentType", "equals", "electricity bill"),
                     ]
                 ),
+                rule_id="client-electricity-bill",
             ),
             _rule(
                 "Expense list",
@@ -355,6 +401,7 @@ def _default_client_setting() -> dict[str, Any]:
                         _cond("documentType", "equals", "expense list"),
                     ]
                 ),
+                rule_id="client-expense-list",
             ),
             _rule(
                 "Water bill in description",
@@ -364,6 +411,7 @@ def _default_client_setting() -> dict[str, Any]:
                         _cond("description", "contains", "water bill"),
                     ]
                 ),
+                rule_id="client-water-bill-description",
             ),
             _rule(
                 "Electricity bill in description",
@@ -373,6 +421,7 @@ def _default_client_setting() -> dict[str, Any]:
                         _cond("description", "contains", "electricity bill"),
                     ]
                 ),
+                rule_id="client-electricity-bill-description",
             ),
             _rule(
                 "Expense list in description",
@@ -382,6 +431,7 @@ def _default_client_setting() -> dict[str, Any]:
                         _cond("description", "contains", "expense list"),
                     ]
                 ),
+                rule_id="client-expense-list-description",
             ),
         ],
         "rightRules": [
@@ -389,22 +439,24 @@ def _default_client_setting() -> dict[str, Any]:
                 "Incoming payment",
                 _positive(
                     [
-                        _cond("paymentDirection", "contains", "incoming"),
+                        _cond("paymentDirection", "contains", "Incoming Payment"),
                         _cond("trxReceiver", "pid_in_payment_receivers"),
                         _cond("trxSender", "matches_query_contact"),
                         _cond("trxRefNr", "is_present"),
                     ]
                 ),
+                rule_id="client-incoming-payment",
             ),
             _rule(
                 "Outgoing payment by client",
                 _positive(
                     [
-                        _cond("paymentDirection", "contains", "outgoing"),
+                        _cond("paymentDirection", "contains", "Outgoing Payment"),
                         _cond("trxSender", "matches_query_contact"),
                         _cond("trxRefNr", "is_present"),
                     ]
                 ),
+                rule_id="client-outgoing-payment-by-client",
             ),
         ],
     }
@@ -494,19 +546,47 @@ def _normalize_rules(raw_rules: Any, *, label: str) -> list[dict[str, Any]]:
     if not isinstance(raw_rules, list):
         raise ValueError(f"{label} must be a list.")
     rules: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
     for item in raw_rules:
         if not isinstance(item, dict):
             raise ValueError(f"Each {label} entry must be an object.")
         conditions_raw = item.get("conditions") or []
         if not isinstance(conditions_raw, list) or not conditions_raw:
             raise ValueError(f"Each {label} rule needs at least one condition.")
+        rule_label = str(item.get("label") or "").strip()
+        rule_id = str(item.get("id") or "").strip()
+        if not rule_id or rule_id in seen_ids:
+            rule_id = _new_rule_id(rule_label)
+        seen_ids.add(rule_id)
         rules.append(
             {
-                "label": str(item.get("label") or "").strip(),
+                "id": rule_id,
+                "label": rule_label,
                 "conditions": [_normalize_condition(c) for c in conditions_raw],
             }
         )
     return rules
+
+
+def _backfill_rule_ids(rules: Any) -> tuple[list[dict[str, Any]], bool]:
+    """Ensure every rule has a stable id. Returns (rules, changed)."""
+    if not isinstance(rules, list):
+        return [], False
+    out: list[dict[str, Any]] = []
+    changed = False
+    seen_ids: set[str] = set()
+    for item in rules:
+        if not isinstance(item, dict):
+            changed = True
+            continue
+        rule = dict(item)
+        rule_id = str(rule.get("id") or "").strip()
+        if not rule_id or rule_id in seen_ids:
+            rule["id"] = _new_rule_id(str(rule.get("label") or ""))
+            changed = True
+        seen_ids.add(str(rule["id"]))
+        out.append(rule)
+    return out, changed
 
 
 def normalize_setting_payload(
@@ -826,6 +906,26 @@ def any_rule_matches(
     match_contact_id: str,
     query_contact_id: str | None,
 ) -> bool:
+    return (
+        first_matching_rule(
+            rules,
+            fields=fields,
+            setting=setting,
+            match_contact_id=match_contact_id,
+            query_contact_id=query_contact_id,
+        )
+        is not None
+    )
+
+
+def first_matching_rule(
+    rules: list[dict[str, Any]] | None,
+    *,
+    fields: dict[str, Any],
+    setting: dict[str, Any],
+    match_contact_id: str,
+    query_contact_id: str | None,
+) -> dict[str, Any] | None:
     for rule in rules or []:
         if rule_matches(
             rule,
@@ -834,8 +934,16 @@ def any_rule_matches(
             match_contact_id=match_contact_id,
             query_contact_id=query_contact_id,
         ):
-            return True
-    return False
+            return rule
+    return None
+
+
+def _placement_from_rule(side: str, rule: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "side": side,
+        "ruleId": str((rule or {}).get("id") or "").strip() or None,
+        "ruleLabel": str((rule or {}).get("label") or "").strip() or None,
+    }
 
 
 def evaluate_setting_side(
@@ -852,10 +960,12 @@ def evaluate_setting_side(
     trx_ref_nr: Any = None,
     cashflow_contact: Any = None,
     query_contact_id: str | None = None,
-) -> str | None:
+) -> dict[str, Any] | None:
     """
     Apply a ledger setting to one cashflow.
     Order: zero exclude → excludeRules → leftRules → rightRules → flipOnNegative.
+
+    Returns {"side", "ruleId", "ruleLabel"} or None when excluded / unmatched.
     """
     amount_value = float(amount or 0)
     if setting.get("excludeZeroAmounts", True) and is_zero_amount(amount_value):
@@ -886,27 +996,31 @@ def evaluate_setting_side(
     ):
         return None
 
-    base_side: str | None = None
-    if any_rule_matches(
+    matched = first_matching_rule(
         setting.get("leftRules"),
         fields=fields,
         setting=setting,
         match_contact_id=match_contact_id,
         query_contact_id=query_contact_id,
-    ):
-        base_side = SIDE_DEBIT
-    elif any_rule_matches(
-        setting.get("rightRules"),
-        fields=fields,
-        setting=setting,
-        match_contact_id=match_contact_id,
-        query_contact_id=query_contact_id,
-    ):
-        base_side = SIDE_CREDIT
+    )
+    base_side: str | None = SIDE_DEBIT if matched else None
+    if matched is None:
+        matched = first_matching_rule(
+            setting.get("rightRules"),
+            fields=fields,
+            setting=setting,
+            match_contact_id=match_contact_id,
+            query_contact_id=query_contact_id,
+        )
+        if matched is not None:
+            base_side = SIDE_CREDIT
 
-    if base_side and setting.get("flipOnNegative") and amount_value < 0:
-        return flip_ledger_side(base_side)
-    return base_side
+    if base_side is None:
+        return None
+
+    if setting.get("flipOnNegative") and amount_value < 0:
+        base_side = flip_ledger_side(base_side)
+    return _placement_from_rule(base_side, matched)
 
 
 async def ensure_default_ledger_settings(console_db) -> list[dict[str, Any]]:
@@ -944,9 +1058,29 @@ async def ensure_default_ledger_settings(console_db) -> list[dict[str, Any]]:
                     if key in default:
                         updates[key] = default[key]
 
+        # Always backfill missing rule ids (including user-edited settings).
+        for key in ("excludeRules", "leftRules", "rightRules"):
+            current = updates.get(key, existing.get(key))
+            filled, changed = _backfill_rule_ids(current)
+            if changed:
+                updates[key] = filled
+
         if updates:
             updates["updatedAt"] = now
             await col.update_one({"_id": existing["_id"]}, {"$set": updates})
+
+    # Also backfill rule ids on any non-default settings.
+    cursor = col.find({})
+    async for existing in cursor:
+        updates: dict[str, Any] = {}
+        for key in ("excludeRules", "leftRules", "rightRules"):
+            filled, changed = _backfill_rule_ids(existing.get(key))
+            if changed:
+                updates[key] = filled
+        if updates:
+            updates["updatedAt"] = now
+            await col.update_one({"_id": existing["_id"]}, {"$set": updates})
+
     return await list_ledger_settings(console_db)
 
 

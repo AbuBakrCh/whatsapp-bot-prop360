@@ -171,7 +171,21 @@ function LedgerTable({ title, section, accentClass }) {
                       "—"
                     )}
                   </td>
-                  <td className="px-3 py-2">{row.description || "—"}</td>
+                  <td className="px-3 py-2">
+                    <div>{row.description || "—"}</div>
+                    {(row.ruleLabel || row.ruleId) && (
+                      <span
+                        className="mt-1 inline-block max-w-full truncate rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600"
+                        title={
+                          row.ruleId
+                            ? `${row.ruleLabel || row.ruleId} (${row.ruleId})`
+                            : row.ruleLabel
+                        }
+                      >
+                        {row.ruleLabel || row.ruleId}
+                      </span>
+                    )}
+                  </td>
                   <td className="px-3 py-2">{row.category || "—"}</td>
                   <td className="px-3 py-2 whitespace-pre-wrap break-words max-w-[14rem] align-top">
                     {row.investGreeceNotes || "—"}

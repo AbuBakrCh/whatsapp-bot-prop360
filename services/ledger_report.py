@@ -794,6 +794,12 @@ def resolve_client_ledger_side(
     return None
 
 
+def _placement(side: str | None) -> dict | None:
+    if not side:
+        return None
+    return {"side": side, "ruleId": None, "ruleLabel": None}
+
+
 def resolve_ledger_side(
     *,
     payment_direction: Any,
@@ -810,7 +816,13 @@ def resolve_ledger_side(
     query_contact_id: str | None = None,
     ledger_type: str = LEDGER_TYPE_OUR,
     setting: dict | None = None,
-) -> str | None:
+) -> dict | None:
+    """
+    Resolve which ledger side a cashflow belongs on.
+
+    Returns {"side", "ruleId", "ruleLabel"} or None.
+    ruleId/ruleLabel are set only when a ledger setting rule matched.
+    """
     if setting is not None:
         from services.ledger_settings import evaluate_setting_side
 
@@ -831,7 +843,23 @@ def resolve_ledger_side(
 
     ledger_type = normalize_ledger_type(ledger_type)
     if ledger_type == LEDGER_TYPE_MY:
-        return resolve_client_ledger_side(
+        return _placement(
+            resolve_client_ledger_side(
+                payment_direction=payment_direction,
+                category=category,
+                amount=amount,
+                invoice_source=invoice_source,
+                document_type=document_type,
+                description=description,
+                trx_receiver=trx_receiver,
+                trx_sender=trx_sender,
+                trx_ref_nr=trx_ref_nr,
+                cashflow_contact=cashflow_contact,
+                query_contact_id=query_contact_id,
+            )
+        )
+    return _placement(
+        resolve_our_ledger_side(
             payment_direction=payment_direction,
             category=category,
             amount=amount,
@@ -844,18 +872,6 @@ def resolve_ledger_side(
             cashflow_contact=cashflow_contact,
             query_contact_id=query_contact_id,
         )
-    return resolve_our_ledger_side(
-        payment_direction=payment_direction,
-        category=category,
-        amount=amount,
-        invoice_source=invoice_source,
-        document_type=document_type,
-        description=description,
-        trx_receiver=trx_receiver,
-        trx_sender=trx_sender,
-        trx_ref_nr=trx_ref_nr,
-        cashflow_contact=cashflow_contact,
-        query_contact_id=query_contact_id,
     )
 
 
@@ -995,7 +1011,7 @@ def parse_cashflow_document(
         return None
 
     amount = parse_amount(data.get(FIELD_AMOUNT))
-    entry_type = resolve_ledger_side(
+    placement = resolve_ledger_side(
         payment_direction=data.get(FIELD_PAYMENT_DIRECTION),
         debit_credit=data.get(FIELD_DEBIT_CREDIT),
         category=data.get(FIELD_CATEGORY),
@@ -1011,6 +1027,10 @@ def parse_cashflow_document(
         ledger_type=ledger_type,
         setting=setting,
     )
+    if not placement:
+        return None
+
+    entry_type = placement.get("side")
     if not entry_type:
         return None
 
@@ -1024,6 +1044,8 @@ def parse_cashflow_document(
         "investGreeceNotes": str(data.get(FIELD_INVEST_GREECE_NOTES) or "").strip(),
         "amount": amount,
         "type": entry_type,
+        "ruleId": placement.get("ruleId"),
+        "ruleLabel": placement.get("ruleLabel"),
         "_sort_date": cashflow_date,
         "url": (
             CASHFLOW_FORM_URL_TEMPLATE.format(cashflow_id=cashflow_id)
@@ -1052,6 +1074,8 @@ def build_ledger(transactions: list[dict]) -> dict:
             "investGreeceNotes": tx.get("investGreeceNotes", ""),
             "amount": tx["amount"],
             "url": tx.get("url", ""),
+            "ruleId": tx.get("ruleId"),
+            "ruleLabel": tx.get("ruleLabel"),
         }
         if tx["type"] == SIDE_DEBIT:
             debit_rows.append(row)
