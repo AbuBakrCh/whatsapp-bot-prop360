@@ -170,7 +170,7 @@ load_dotenv()
 
 
 def scheduled_jobs_enabled() -> bool:
-    return os.getenv("SCHEDULED_JOBS_ENABLED", "false").lower() == "true"
+    return os.getenv("SCHEDULED_JOBS_ENABLED", "true").lower() == "true"
 
 
 GOOGLE_API_KEY = os.environ.get("GOOGLE_API_KEY")
