@@ -198,7 +198,7 @@ processed_message_ids = set()
 
 PROP360_URL = "https://prop360.pro/api/merchant/form_data"
 PROP360_INTEGRATION_BASE_URL = "https://prop360.pro/api/integration"
-PROP_AUTH_TOKEN = "prop360_aad4dbd7a9f294499334ae2075991ea1c6d321a12c5fa9a2bb3fce15a3bbce85"
+PROP_AUTH_TOKEN = os.getenv("PROP_AUTH_TOKEN")
 
 # ----------------------------
 # --- MongoDB (motor async)
@@ -994,7 +994,7 @@ def _extract_prop360_contact_id(result: dict) -> str | None:
 
 async def create_contact_in_prop360_with_data(data: dict) -> str:
     if not PROP_AUTH_TOKEN:
-        raise HTTPException(status_code=500, detail="PROP360_BEARER_TOKEN is not configured")
+        raise HTTPException(status_code=500, detail="PROP_AUTH_TOKEN is not configured")
 
     payload = {"data": data}
     headers = {
@@ -4658,8 +4658,7 @@ async def trigger_spitogatos_crawl(payload: dict):
         url = payload.get("url")
         pages = payload.get("pages", 3)
         cookie = payload.get("cookie")
-        prop_token = payload.get(
-            "prop-token") or "prop360_aad4dbd7a9f294499334ae2075991ea1c6d321a12c5fa9a2bb3fce15a3bbce85"
+        prop_token = payload.get("prop-token") or PROP_AUTH_TOKEN
 
         if not url or not pages or not cookie or not prop_token:
             raise HTTPException(
