@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import ContactSearchCombobox from "../components/ContactSearchCombobox";
 import PropertySearchCombobox from "../components/PropertySearchCombobox";
 import {
   createExpenseSheetAccruals,
   extractExpenseSheetAccruals,
+  getRecurrentAccrualDocumentTypes,
 } from "../api";
 
 function formatEuro(value) {
@@ -41,11 +42,27 @@ export default function ExpenseSheetAccruals() {
   const [property, setProperty] = useState(null);
   const [contact, setContact] = useState(null);
   const [notes, setNotes] = useState("");
+  const [trxDescriptions, setTrxDescriptions] = useState([]);
+
+  useEffect(() => {
+    getRecurrentAccrualDocumentTypes().then((res) => {
+      if (res?.error) return;
+      if (res?.trxDescriptions?.length) {
+        setTrxDescriptions(res.trxDescriptions);
+      }
+    });
+  }, []);
 
   const approvedCount = useMemo(
     () => lines.filter((line) => line.approved !== false).length,
     [lines]
   );
+
+  const setLineDescription = (lineId, description) => {
+    setLines((prev) =>
+      prev.map((l) => (l.id === lineId ? { ...l, description } : l))
+    );
+  };
 
   const documentPropertyText = preview?.propertyText || "";
   const documentContactText = preview?.contactText || "";
@@ -149,13 +166,17 @@ export default function ExpenseSheetAccruals() {
       setError("Approve at least one row to create cashflows.");
       return;
     }
+    if (!file) {
+      setError("Original expense sheet file is required to attach documents.");
+      return;
+    }
 
     setCreating(true);
     setError("");
     setResult(null);
 
     try {
-      const data = await createExpenseSheetAccruals({ lines: approved });
+      const data = await createExpenseSheetAccruals(file, { lines: approved });
       if (data?.error) {
         setError(data.error);
         return;
@@ -179,8 +200,9 @@ export default function ExpenseSheetAccruals() {
         Expense Sheet → Accruals
       </h2>
       <p className="text-sm text-slate-600 mb-6">
-        Upload a multi-line expense settlement (PDF or image). Each expense row
-        becomes an Accrual / Other cashflow after you approve it.
+        Upload a multi-line expense settlement (PDF or image). Each approved
+        expense row becomes an Accrual / Other cashflow with the original sheet
+        attached.
       </p>
 
       <form onSubmit={handleExtract} className="flex flex-col gap-4 mb-6">
@@ -402,10 +424,26 @@ export default function ExpenseSheetAccruals() {
                           {line.rawDescription || "—"}
                         </td>
                         <td className="px-3 py-2 text-slate-700">
-                          {line.description || (
-                            <span className="text-slate-400 italic">
-                              (blank — no clear match)
-                            </span>
+                          {line.description ? (
+                            line.description
+                          ) : (
+                            <select
+                              value=""
+                              onChange={(e) =>
+                                setLineDescription(line.id, e.target.value)
+                              }
+                              className="w-full min-w-[14rem] border border-amber-300 bg-amber-50 rounded-md px-2 py-1.5 text-sm text-slate-800"
+                              aria-label="Select matched description"
+                            >
+                              <option value="">
+                                (blank — no clear match)
+                              </option>
+                              {trxDescriptions.map((desc) => (
+                                <option key={desc} value={desc}>
+                                  {desc}
+                                </option>
+                              ))}
+                            </select>
                           )}
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums">
@@ -428,50 +466,86 @@ export default function ExpenseSheetAccruals() {
       )}
 
       {result && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 space-y-3">
-          <div className="font-medium">
-            Created {result.createdCount ?? result.created?.length ?? 0}{" "}
-            cashflow
-            {(result.createdCount ?? result.created?.length ?? 0) === 1
-              ? ""
-              : "s"}
-            .
-          </div>
-          {(result.created || []).length > 0 && (
-            <ul className="space-y-1">
-              {result.created.map((row) => (
-                <li key={row.cashflowId || row.id}>
-                  {row.rawDescription || row.description || row.id}
-                  {row.total ? ` — €${row.total}` : ""}
-                  {row.url ? (
-                    <>
-                      {" "}
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="expense-sheet-result-title"
+          onClick={() => setResult(null)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl bg-white shadow-xl border border-slate-200 p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <h3
+                id="expense-sheet-result-title"
+                className="text-lg font-semibold text-slate-900"
+              >
+                Created {result.createdCount ?? result.created?.length ?? 0}{" "}
+                cashflow
+                {(result.createdCount ?? result.created?.length ?? 0) === 1
+                  ? ""
+                  : "s"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setResult(null)}
+                className="text-slate-500 hover:text-slate-800 text-sm px-2 py-1"
+              >
+                Close
+              </button>
+            </div>
+
+            {(result.created || []).length > 0 && (
+              <ul className="space-y-2 text-sm text-slate-800">
+                {result.created.map((row) => (
+                  <li
+                    key={row.cashflowId || row.id}
+                    className="rounded-lg border border-emerald-100 bg-emerald-50 px-3 py-2"
+                  >
+                    <div>
+                      {row.rawDescription || row.description || row.id}
+                      {row.total != null && row.total !== ""
+                        ? ` — €${row.total}`
+                        : ""}
+                    </div>
+                    {row.url ? (
                       <a
                         href={row.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="underline"
+                        className="text-indigo-700 underline text-xs"
                       >
                         Open in Prop360
                       </a>
-                    </>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          )}
-          {(result.errors || []).length > 0 && (
-            <div className="text-amber-900">
-              <div className="font-medium mb-1">Errors</div>
-              <ul className="list-disc pl-5 space-y-1">
-                {result.errors.map((errRow) => (
-                  <li key={`${errRow.id}-${errRow.error}`}>
-                    {errRow.rawDescription || errRow.id}: {errRow.error}
+                    ) : null}
                   </li>
                 ))}
               </ul>
-            </div>
-          )}
+            )}
+
+            {(result.errors || []).length > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                <div className="font-medium mb-1">Errors</div>
+                <ul className="list-disc pl-5 space-y-1">
+                  {result.errors.map((errRow) => (
+                    <li key={`${errRow.id}-${errRow.error}`}>
+                      {errRow.rawDescription || errRow.id}: {errRow.error}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setResult(null)}
+              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-md px-4 py-2 text-sm"
+            >
+              Done
+            </button>
+          </div>
         </div>
       )}
     </div>

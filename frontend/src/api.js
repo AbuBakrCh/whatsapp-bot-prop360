@@ -1144,12 +1144,18 @@ export async function extractExpenseSheetAccruals(file) {
   }
 }
 
-export async function createExpenseSheetAccruals(payload) {
+export async function createExpenseSheetAccruals(file, payload) {
   try {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("lines", JSON.stringify(payload?.lines || []));
     const response = await axios.post(
       `${BASE}/expense-sheet-accruals/create`,
-      payload,
-      { timeout: 120000 }
+      formData,
+      {
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 300000,
+      }
     );
     return response.data;
   } catch (err) {

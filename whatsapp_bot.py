@@ -1604,16 +1604,33 @@ async def expense_sheet_accruals_extract(file: UploadFile = File(...)):
 
 
 @fastapi_app.post("/expense-sheet-accruals/create")
-async def expense_sheet_accruals_create(payload: dict = Body(...)):
-    """Create Accrual/Other cashflows for approved expense-sheet rows."""
-    lines = payload.get("lines")
-    if not isinstance(lines, list) or not lines:
+async def expense_sheet_accruals_create(
+    file: UploadFile = File(...),
+    lines: str = Form(...),
+):
+    """Create Accrual/Other cashflows for approved rows; attaches original sheet PDF/image."""
+    try:
+        parsed_lines = json.loads(lines)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail="lines must be valid JSON.") from exc
+    if not isinstance(parsed_lines, list) or not parsed_lines:
         raise HTTPException(status_code=400, detail="lines must be a non-empty array.")
-    approved = [line for line in lines if isinstance(line, dict) and line.get("approved") is not False]
+    approved = [
+        line
+        for line in parsed_lines
+        if isinstance(line, dict) and line.get("approved") is not False
+    ]
     if not approved:
         raise HTTPException(status_code=400, detail="No approved lines to create.")
     try:
-        result = await create_approved_expense_sheet_cashflows(prop_db, approved)
+        file_bytes = await file.read()
+        if not file_bytes:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty")
+        result = await create_approved_expense_sheet_cashflows(
+            approved,
+            file_bytes=file_bytes,
+            filename=file.filename,
+        )
         return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

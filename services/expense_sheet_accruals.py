@@ -4,36 +4,21 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
 import os
-import random
 import re
 from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from bson import ObjectId
+import httpx
 
 from services.cashflow_document_extractor import (
-    FIELD_AMOUNT_EXCLUDING_VAT,
-    FIELD_DOCUMENT_TYPE,
-    FIELD_INVEST_GREECE_NOTES,
-    FIELD_TRX_REF_NO,
-    FIELD_VAT_AMOUNT,
     _parse_amount_two_decimals,
     _strip_json_fences,
     generate_text_from_document,
 )
-from services.ledger_report import (
-    CASHFLOW_FORM_URL_TEMPLATE,
-    CASHFLOW_INDICATOR,
-    FIELD_AMOUNT,
-    FIELD_CATEGORY,
-    FIELD_CASHFLOW_CONTACT,
-    FIELD_DATE,
-    FIELD_DEBIT_CREDIT,
-    FIELD_DESCRIPTION,
-    FIELD_PROPERTY,
-)
+from services.ledger_report import CASHFLOW_FORM_URL_TEMPLATE
 from services.recurrent_accruals import (
     TRX_DESCRIPTIONS,
     search_contacts,
@@ -43,13 +28,15 @@ from services.recurrent_accruals import (
 logger = logging.getLogger(__name__)
 
 GREECE_TZ = ZoneInfo("Europe/Athens")
-CASHFLOW_FORM_ID = "68c2eb885d8b5ec633d3be86"
-KOSTAS_MERCHANT_ID = "34137234-52fe-430c-a97d-df3e16525e71"
-KOSTAS_OWNER_ID = "l9C9DQ7nd6VOW4PGqNQL81IWaJM2"
+
+PROP360_INTEGRATION_BASE_URL = os.getenv(
+    "PROP360_INTEGRATION_BASE_URL", "https://prop360.pro/api/integration"
+)
+# From GET /api/integration/cashflows/fields
+CASHFLOW_FILE_FIELD = "CashFlow Images"
 
 DOCUMENT_TYPE_OTHER = "Other"
 CATEGORY_ACCRUAL = "Accrual"
-DEBIT = "Debit"
 
 SKIP_DESCRIPTION_PATTERNS = (
     re.compile(r"^total\s+expenses?\b", re.I),
@@ -65,14 +52,6 @@ SKIP_DESCRIPTION_PATTERNS = (
 
 def _today_greece() -> date:
     return datetime.now(GREECE_TZ).date()
-
-
-def _prop360_owner_id() -> str:
-    return os.getenv("TRANSFER_NEW_OWNER_ID") or KOSTAS_OWNER_ID
-
-
-def _new_cashflow_pid() -> float:
-    return float(random.randint(10**15, 10**16 - 1))
 
 
 def _build_piped(label: str, pid: str | int) -> str:
@@ -404,7 +383,20 @@ async def extract_expense_sheet_preview(
     return await build_preview_from_extraction(prop_db, extracted)
 
 
-def build_cashflow_data_from_line(line: dict[str, Any]) -> dict[str, Any]:
+def _amount_as_number(value: str | None) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def build_cashflow_api_data_from_line(line: dict[str, Any]) -> dict[str, Any]:
+    """
+    Build Integration API `data` using userFriendlyName keys from
+    GET /api/integration/cashflows/fields.
+    """
     property_pid = str(line.get("propertyPid") or "").strip()
     property_label = str(line.get("propertyLabel") or line.get("propertyText") or "").strip()
     contact_pid = str(line.get("contactPid") or "").strip()
@@ -424,86 +416,108 @@ def build_cashflow_data_from_line(line: dict[str, Any]) -> dict[str, Any]:
             total = price
 
     data: dict[str, Any] = {
-        FIELD_DOCUMENT_TYPE: DOCUMENT_TYPE_OTHER,
-        FIELD_CATEGORY: CATEGORY_ACCRUAL,
-        FIELD_DEBIT_CREDIT: DEBIT,
-        "attachedForms": [],
+        "Document Type": DOCUMENT_TYPE_OTHER,
+        "Accrual/Payment": CATEGORY_ACCRUAL,
+        "Trx Date": trx_date,
     }
-    if total is not None:
-        data[FIELD_AMOUNT] = total
-    if price is not None:
-        data[FIELD_AMOUNT_EXCLUDING_VAT] = price
-    if vat is not None:
-        data[FIELD_VAT_AMOUNT] = vat
+    total_num = _amount_as_number(total)
+    if total_num is not None:
+        data["Total Amount"] = total_num
+    price_num = _amount_as_number(price)
+    if price_num is not None:
+        data["Amount Excluding VAT"] = price_num
+    vat_num = _amount_as_number(vat)
+    if vat_num is not None:
+        data["VAT Amount"] = vat_num
     if trx_ref:
-        data[FIELD_TRX_REF_NO] = trx_ref
+        data["Trx Ref. No"] = trx_ref
     if description:
-        data[FIELD_DESCRIPTION] = description
-    data[FIELD_DATE] = trx_date
+        data["Trx Description"] = description
     if notes:
-        data[FIELD_INVEST_GREECE_NOTES] = notes
+        data["Invest Greece Notes"] = notes
     if property_pid and property_label:
-        data[FIELD_PROPERTY] = _build_piped(property_label, property_pid)
+        data["Property Id"] = _build_piped(property_label, property_pid)
     if contact_pid and contact_label:
-        data[FIELD_CASHFLOW_CONTACT] = _build_piped(contact_label, contact_pid)
+        data["Property Owner"] = _build_piped(contact_label, contact_pid)
     return data
 
 
-async def create_expense_sheet_cashflow(prop_db, data: dict[str, Any]) -> dict[str, Any]:
-    owner = _prop360_owner_id()
-    now = datetime.now(timezone.utc)
-    pid = _new_cashflow_pid()
-    for _ in range(5):
-        existing = await prop_db.formdatas.find_one({"pid": pid}, {"_id": 1})
-        if not existing:
-            break
-        pid = _new_cashflow_pid()
+async def create_expense_sheet_cashflow(
+    api_data: dict[str, Any],
+    *,
+    file_bytes: bytes,
+    filename: str | None = None,
+) -> dict[str, Any]:
+    """
+    Create cashflow via Prop360 Integration API (multipart) so the original
+    expense sheet can be attached to CashFlow Images.
+    """
+    token = os.getenv("PROP_AUTH_TOKEN")
+    if not token:
+        raise RuntimeError("PROP_AUTH_TOKEN is not configured")
 
-    data_payload = dict(data)
-    data_payload.setdefault("attachedForms", [])
-    doc_id = ObjectId()
-    cashflow_id = str(doc_id)
+    safe_name = (filename or "expense-sheet.pdf").strip() or "expense-sheet.pdf"
+    content_type = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
 
-    doc = {
-        "_id": doc_id,
-        "formId": CASHFLOW_FORM_ID,
-        "indicator": CASHFLOW_INDICATOR,
-        "isPublic": False,
-        "data": data_payload,
-        "metadata": {
-            "createdAt": now,
-            "updatedAt": now,
-            "createdBy": owner,
-            "updatedBy": owner,
-            "spitogatosPropertyId": None,
-            "paymentFormDataIds": [],
-            "paymentCount": 0,
-            "paymentStatus": "none",
-            "paymentTotalAmount": 0,
-            "consoleExpenseSheetAccrual": True,
-        },
-        "owner": owner,
-        "merchantId": KOSTAS_MERCHANT_ID,
-        "sharedWithMerchants": [KOSTAS_MERCHANT_ID],
-        "sharedWith": [],
-        "status": "active",
-        "destructive": False,
-        "pid": pid,
-        "isWorkflowForm": False,
-        "__v": 0,
+    headers = {"Authorization": f"Bearer {token}"}
+    form_data = {
+        "data": json.dumps(api_data),
+        "fileField": CASHFLOW_FILE_FIELD,
     }
-    await prop_db.formdatas.insert_one(doc)
+    files = {"file": (safe_name, file_bytes, content_type)}
+
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        resp = await client.post(
+            f"{PROP360_INTEGRATION_BASE_URL.rstrip('/')}/cashflows",
+            headers=headers,
+            data=form_data,
+            files=files,
+        )
+
+    if resp.status_code not in (200, 201):
+        raise RuntimeError(
+            f"Prop360 cashflow create failed: {resp.status_code} {resp.text[:500]}"
+        )
+
+    try:
+        body = resp.json()
+    except Exception as exc:
+        raise RuntimeError(
+            f"Prop360 cashflow create returned non-JSON: {resp.text[:500]}"
+        ) from exc
+
+    cashflow = body.get("cashflow") if isinstance(body, dict) else None
+    if not isinstance(cashflow, dict) or not cashflow.get("id"):
+        raise RuntimeError(
+            f"Prop360 cashflow create missing cashflow.id: {body}"
+        )
+
+    cashflow_id = str(cashflow["id"])
+    pid = cashflow.get("pid")
+    pid_str = (
+        str(int(pid))
+        if isinstance(pid, float) and pid == int(pid)
+        else str(pid)
+        if pid is not None
+        else ""
+    )
+
     return {
         "cashflowId": cashflow_id,
-        "pid": str(int(pid)) if isinstance(pid, float) else str(pid),
+        "pid": pid_str,
         "url": CASHFLOW_FORM_URL_TEMPLATE.format(cashflow_id=cashflow_id),
     }
 
 
 async def create_approved_expense_sheet_cashflows(
-    prop_db,
     lines: list[dict[str, Any]],
+    *,
+    file_bytes: bytes,
+    filename: str | None = None,
 ) -> dict[str, Any]:
+    if not file_bytes:
+        raise ValueError("Original expense sheet file is required to create cashflows.")
+
     created: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
 
@@ -536,8 +550,8 @@ async def create_approved_expense_sheet_cashflows(
                 )
                 continue
 
-            data = build_cashflow_data_from_line(line)
-            if FIELD_AMOUNT not in data:
+            api_data = build_cashflow_api_data_from_line(line)
+            if "Total Amount" not in api_data:
                 errors.append(
                     {
                         "id": row_id,
@@ -547,13 +561,17 @@ async def create_approved_expense_sheet_cashflows(
                 )
                 continue
 
-            result = await create_expense_sheet_cashflow(prop_db, data)
+            result = await create_expense_sheet_cashflow(
+                api_data,
+                file_bytes=file_bytes,
+                filename=filename,
+            )
             created.append(
                 {
                     "id": row_id,
                     "rawDescription": line.get("rawDescription") or "",
                     "description": line.get("description") or "",
-                    "total": data.get(FIELD_AMOUNT),
+                    "total": api_data.get("Total Amount"),
                     **result,
                 }
             )
