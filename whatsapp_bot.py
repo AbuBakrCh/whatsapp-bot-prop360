@@ -170,7 +170,7 @@ load_dotenv()
 
 
 def scheduled_jobs_enabled() -> bool:
-    return os.getenv("SCHEDULED_JOBS_ENABLED", "true").lower() == "true"
+    return os.getenv("SCHEDULED_JOBS_ENABLED", "false").lower() == "true"
 
 
 GOOGLE_API_KEY = os.environ.get("GOOGLE_API_KEY")
@@ -2418,6 +2418,7 @@ PROPERTY_FIELD_TAX_MANAGEMENT = "field-1755111569931-9w4h1a56v"
 PROPERTY_FIELD_PURCHASING_DATE = "field-1756463495411-vnfjwsqhj"
 PROPERTY_FIELD_LEASE_STATUS = "field-1755532100559-yescnov3v"
 PROPERTY_FIELD_INSURANCE_STATUS = "field-1756930843498-ei8u0xcy8"
+PROPERTY_FIELD_SHARING_STATUS = "field-1796845985963-ehoq6fr6b"
 
 
 def _normalize_filter_list(value) -> list[str]:
@@ -2444,11 +2445,20 @@ def _build_property_share_filter(filters: dict, source_merchant_id: str | None =
 
     and_conditions: list[dict] = []
 
-    is_public = filters.get("isPublic")
+    # Top-level formdatas.isPublic (boolean in Prop360). Also accept legacy
+    # "published" key and string/int variants that appear in some docs.
+    is_public = filters.get("isPublic", filters.get("published"))
+    want_public = None
     if isinstance(is_public, bool):
-        and_conditions.append({"isPublic": is_public})
+        want_public = is_public
+    elif isinstance(is_public, (int, float)) and is_public in (0, 1):
+        want_public = bool(is_public)
     elif isinstance(is_public, str) and is_public.strip().lower() in ("true", "false"):
-        and_conditions.append({"isPublic": is_public.strip().lower() == "true"})
+        want_public = is_public.strip().lower() == "true"
+    if want_public is True:
+        and_conditions.append({"isPublic": {"$in": [True, "true", 1]}})
+    elif want_public is False:
+        and_conditions.append({"isPublic": {"$in": [False, "false", 0]}})
 
     created_by_mode = (filters.get("createdByMode") or "").strip()
     if created_by_mode == "api":
@@ -2482,6 +2492,15 @@ def _build_property_share_filter(filters: dict, source_merchant_id: str | None =
     ):
         and_conditions.append(
             {f"data.{PROPERTY_FIELD_INSURANCE_STATUS}": insurance_status.strip()}
+        )
+
+    sharing_status = filters.get("sharingStatus")
+    if isinstance(sharing_status, str) and sharing_status.strip() in (
+        "will be Shared",
+        "will NOT be Shared",
+    ):
+        and_conditions.append(
+            {f"data.{PROPERTY_FIELD_SHARING_STATUS}": sharing_status.strip()}
         )
 
     lease_status = filters.get("leaseStatus")
@@ -3374,7 +3393,6 @@ async def delete_timetables(payload: dict):
     except Exception as e:
         traceback.print_exc()
         return {"error": str(e)}
-
 
 
 

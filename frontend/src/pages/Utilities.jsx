@@ -183,6 +183,7 @@ const tools = [
     description: 'Scheduled Debit Accrual cashflows by property',
     icon: Repeat,
     group: 'Finance',
+    wide: true,
     render: () => <RecurrentAccruals />,
   },
   {
@@ -391,7 +392,11 @@ export default function Utilities() {
         )}
       </header>
 
-      <main className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col px-5 py-10 sm:px-8 sm:py-14">
+      <main
+        className={`relative z-10 mx-auto flex w-full flex-1 flex-col px-5 py-10 sm:px-8 sm:py-14 ${
+          activeTool?.wide ? 'max-w-[90rem]' : 'max-w-5xl'
+        }`}
+      >
         {activeTool ? (
           <div className="animate-welcome-rise">
             <div className="mb-8 max-w-xl">

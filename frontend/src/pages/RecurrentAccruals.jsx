@@ -189,7 +189,7 @@ export default function RecurrentAccruals() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto">
+    <div className="w-full mx-auto">
       <div className="flex gap-2 mb-6 border-b border-slate-200">
         <button
           type="button"

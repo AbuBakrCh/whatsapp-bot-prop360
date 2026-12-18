@@ -19,6 +19,8 @@ const DIVISION_OPTIONS = [
 
 const INSURANCE_STATUS_OPTIONS = ["Insured", "Not Insured"];
 
+const SHARING_STATUS_OPTIONS = ["will be Shared", "will NOT be Shared"];
+
 const CITY_OPTIONS = [
   "Athens",
   "Patras",
@@ -117,6 +119,7 @@ const emptyFilters = () => ({
   purchasingDateBefore: "",
   leaseStatus: "",
   insuranceStatus: "",
+  sharingStatus: "",
 });
 
 function YesNoSelect({ label, value, onChange }) {
@@ -276,7 +279,10 @@ export default function AddingProperties() {
           .map((email) => email.trim().toLowerCase())
           .filter(Boolean),
         filters: {
-          isPublic: filters.isPublic || undefined,
+          isPublic:
+            filters.isPublic === ""
+              ? undefined
+              : filters.isPublic === "true",
           createdByMode: filters.createdByMode || undefined,
           createdByOwnerIds:
             filters.createdByMode === "owners"
@@ -291,6 +297,7 @@ export default function AddingProperties() {
           purchasingDateBefore: filters.purchasingDateBefore || undefined,
           leaseStatus: filters.leaseStatus || undefined,
           insuranceStatus: filters.insuranceStatus || undefined,
+          sharingStatus: filters.sharingStatus || undefined,
         },
       };
 
@@ -391,6 +398,12 @@ export default function AddingProperties() {
             value={filters.insuranceStatus}
             onChange={(v) => updateFilter("insuranceStatus", v)}
             options={INSURANCE_STATUS_OPTIONS}
+          />
+          <SelectFilter
+            label="Sharing Status"
+            value={filters.sharingStatus}
+            onChange={(v) => updateFilter("sharingStatus", v)}
+            options={SHARING_STATUS_OPTIONS}
           />
           <label className="flex flex-col gap-1 text-gray-700">
             <span className="text-sm font-medium">Lease Status</span>
