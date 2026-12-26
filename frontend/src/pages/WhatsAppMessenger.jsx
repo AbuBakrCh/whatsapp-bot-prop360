@@ -5,6 +5,7 @@ import { getConversations, getChat, sendMessage } from '../api'
 import ChatList from '../components/ChatList'
 import ChatWindow from '../components/ChatWindow'
 import { isMessengerEnabled } from '../config/messenger'
+import { getToken } from '../auth/token'
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://127.0.0.1:8000'
 
@@ -27,8 +28,15 @@ export default function WhatsAppMessenger() {
   useEffect(() => {
     loadConversations(true)
 
-    socketRef.current = io(SOCKET_URL, { transports: ['websocket'] })
+    const token = getToken()
+    socketRef.current = io(SOCKET_URL, {
+      transports: ['websocket'],
+      auth: { token },
+    })
     socketRef.current.on('connect', () => console.log('socket connected'))
+    socketRef.current.on('connect_error', (err) =>
+      console.error('socket connect_error', err?.message || err)
+    )
 
     socketRef.current.on('new_message', (msg) => {
       if (msg.outgoingSender === 'admin') return

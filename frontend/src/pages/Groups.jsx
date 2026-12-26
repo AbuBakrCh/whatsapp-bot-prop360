@@ -1,12 +1,14 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Users, List, Share2 } from 'lucide-react'
 import PageShell, { PageIntro, ToolPanel, HubCard } from '../components/PageShell'
+import { useAuth } from '../auth/AuthContext'
 import GroupForm from './GroupForm'
 import GroupsList from './GroupsList'
 import ShareWithGroups from './ShareWithGroups'
 
 export default function Groups() {
+  const { hasAccess } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const [editingGroupId, setEditingGroupId] = useState(null)
   const [listRefreshKey, setListRefreshKey] = useState(0)
@@ -47,7 +49,15 @@ export default function Groups() {
     },
   }
 
-  const activeTool = tools[activeId] || null
+  const visibleTools = Object.values(tools).filter((tool) => hasAccess(tool.id))
+  const activeTool =
+    activeId && hasAccess(activeId) ? tools[activeId] || null : null
+
+  useEffect(() => {
+    if (activeId && !hasAccess(activeId)) {
+      setSearchParams({})
+    }
+  }, [activeId, hasAccess, setSearchParams])
 
   return (
     <PageShell
@@ -99,11 +109,16 @@ export default function Groups() {
             title="Contact groups"
             description="Create groups, manage members, and share with them — open one at a time."
           />
+          {visibleTools.length === 0 && (
+            <p className="mb-6 rounded-2xl border border-amber-200 bg-amber-50/80 px-5 py-6 text-sm text-amber-950">
+              No Groups tools are assigned to your account yet.
+            </p>
+          )}
           <nav
             className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
             aria-label="Groups tools"
           >
-            {Object.values(tools).map((tool, index) => (
+            {visibleTools.map((tool, index) => (
               <HubCard
                 key={tool.id}
                 label={tool.id === 'form' ? 'Create Group' : tool.label}

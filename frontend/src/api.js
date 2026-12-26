@@ -1,11 +1,104 @@
 import axios from 'axios';
+import { clearToken, getToken } from './auth/token';
 
 const BASE = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8000';
 
+function authHeaders(extra = {}) {
+  const token = getToken();
+  return token
+    ? { ...extra, Authorization: `Bearer ${token}` }
+    : { ...extra };
+}
+
+function notifyUnauthorized() {
+  clearToken();
+  window.dispatchEvent(new Event('console:unauthorized'));
+}
+
+axios.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token) {
+    config.headers = config.headers || {};
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+axios.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error?.response?.status === 401) {
+      notifyUnauthorized();
+    }
+    return Promise.reject(error);
+  }
+);
+
+async function apiFetch(path, options = {}) {
+  const headers = authHeaders(options.headers || {});
+  const res = await fetch(`${BASE}${path}`, { ...options, headers });
+  if (res.status === 401) {
+    notifyUnauthorized();
+  }
+  return res;
+}
+
+export async function loginWithGoogleCredential(idToken) {
+  const response = await axios.post(`${BASE}/auth/google`, { idToken });
+  return response.data;
+}
+
+export async function fetchMe() {
+  const response = await axios.get(`${BASE}/auth/me`);
+  return response.data;
+}
+
+export async function logoutSession() {
+  const response = await axios.post(`${BASE}/auth/logout`);
+  return response.data;
+}
+
+export async function fetchAccessComponents() {
+  const response = await axios.get(`${BASE}/access/components`);
+  return response.data;
+}
+
+export async function searchAccessUsers(q = '', limit = 30) {
+  const response = await axios.get(`${BASE}/access/users`, {
+    params: { q, limit },
+  });
+  return response.data;
+}
+
+export async function updateUserAccess(email, componentIds) {
+  const response = await axios.put(
+    `${BASE}/access/users/${encodeURIComponent(email)}`,
+    { componentIds }
+  );
+  return response.data;
+}
+
+export async function fetchSuperadmins() {
+  const response = await axios.get(`${BASE}/access/superadmins`);
+  return response.data;
+}
+
+export async function addSuperadmin(email) {
+  const response = await axios.post(`${BASE}/access/superadmins`, { email });
+  return response.data;
+}
+
+export async function removeSuperadmin(email) {
+  const response = await axios.delete(
+    `${BASE}/access/superadmins/${encodeURIComponent(email)}`
+  );
+  return response.data;
+}
+
 export async function getConversations(page = 1, limit = 20) {
-  const res = await fetch(`${BASE}/conversations?page=${page}&limit=${limit}`)
-  if (!res.ok) throw new Error('Failed to fetch conversations')
-  return res.json()
+  const res = await apiFetch(`/conversations?page=${page}&limit=${limit}`);
+  if (!res.ok) throw new Error('Failed to fetch conversations');
+  return res.json();
 }
 
 export async function getChat(clientNumber) {

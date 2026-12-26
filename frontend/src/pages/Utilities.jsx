@@ -1,5 +1,6 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { useAuth } from '../auth/AuthContext'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -342,9 +343,17 @@ function Atmosphere() {
 }
 
 export default function Utilities() {
+  const { hasAccess } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const activeId = searchParams.get('tool')
-  const activeTool = tools.find((tool) => tool.id === activeId) || null
+  const visibleTools = tools.filter((tool) => hasAccess(tool.id))
+  const activeTool = visibleTools.find((tool) => tool.id === activeId) || null
+
+  useEffect(() => {
+    if (activeId && !hasAccess(activeId)) {
+      setSearchParams({})
+    }
+  }, [activeId, hasAccess, setSearchParams])
 
   const openTool = (id) => setSearchParams({ tool: id })
   const closeTool = () => setSearchParams({})
@@ -431,8 +440,13 @@ export default function Utilities() {
             </div>
 
             <div className="space-y-10">
+              {visibleTools.length === 0 && (
+                <p className="rounded-2xl border border-amber-200 bg-amber-50/80 px-5 py-6 text-sm text-amber-950">
+                  No utilities tools are assigned to your account yet.
+                </p>
+              )}
               {groups.map((group, groupIndex) => {
-                const groupTools = tools.filter((tool) => tool.group === group)
+                const groupTools = visibleTools.filter((tool) => tool.group === group)
                 if (!groupTools.length) return null
 
                 return (

@@ -19,6 +19,8 @@ services:
     environment:
       - MONGO_URI=${MONGO_URI}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
+      - CONSOLE_JWT_SECRET=${CONSOLE_JWT_SECRET}
     ports:
       - "8000:8000"
     volumes:
@@ -39,6 +41,7 @@ services:
       # Frontend will reach backend via host machine
       - VITE_API_BASE=http://127.0.0.1:8000
       - VITE_SOCKET_URL=http://127.0.0.1:8000
+      - VITE_GOOGLE_CLIENT_ID=${VITE_GOOGLE_CLIENT_ID}
       - VITE_WHATSAPP_MESSENGER_ENABLED=${VITE_WHATSAPP_MESSENGER_ENABLED:-false}
     volumes:
       - ./frontend:/app                    # Live code changes

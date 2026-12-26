@@ -1,7 +1,8 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Filter, Search, Share2, Bookmark } from 'lucide-react'
 import PageShell, { PageIntro, ToolPanel, HubCard } from '../components/PageShell'
+import { useAuth } from '../auth/AuthContext'
 import SpitogatosCrawler from './SpitogatosCrawler'
 import SpitogatosFilters from './SpitogatosFilters'
 import SharePropertyJobControl from './SharePropertyJobControl'
@@ -39,9 +40,17 @@ const tools = [
 ]
 
 export default function Spitogatos() {
+  const { hasAccess } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const activeId = searchParams.get('tool')
-  const activeTool = tools.find((tool) => tool.id === activeId) || null
+  const visibleTools = tools.filter((tool) => hasAccess(tool.id))
+  const activeTool = visibleTools.find((tool) => tool.id === activeId) || null
+
+  useEffect(() => {
+    if (activeId && !hasAccess(activeId)) {
+      setSearchParams({})
+    }
+  }, [activeId, hasAccess, setSearchParams])
 
   const openTool = (id) => setSearchParams({ tool: id })
   const closeTool = () => setSearchParams({})
@@ -74,11 +83,16 @@ export default function Spitogatos() {
             title="Property listings"
             description="Filters, crawler, sharing jobs, and saved searches — open one at a time."
           />
+          {visibleTools.length === 0 && (
+            <p className="mb-6 rounded-2xl border border-amber-200 bg-amber-50/80 px-5 py-6 text-sm text-amber-950">
+              No Spitogatos tools are assigned to your account yet.
+            </p>
+          )}
           <nav
             className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
             aria-label="Spitogatos tools"
           >
-            {tools.map((tool, index) => (
+            {visibleTools.map((tool, index) => (
               <HubCard
                 key={tool.id}
                 label={tool.label}

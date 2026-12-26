@@ -35,6 +35,27 @@ from fastapi import Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from motor.motor_asyncio import AsyncIOMotorClient
+from starlette.middleware.base import BaseHTTPMiddleware
+
+from services.console_auth import (
+    add_superadmin,
+    catalog_response,
+    decode_session_token,
+    find_prop_user,
+    is_superadmin,
+    list_superadmins,
+    load_current_user,
+    login_with_google,
+    normalize_email,
+    remove_superadmin,
+    seed_superadmins,
+    set_user_component_ids,
+)
+from services.console_components import (
+    AUTH_ONLY,
+    resolve_route_requirement,
+    user_has_requirement,
+)
 
 from activity_summary_emails import get_next_hourly_run_greece, start_activity_summary_emails_scheduler
 from common_expenses_owner_email_job import start_common_expenses_owner_email_scheduler
@@ -162,8 +183,6 @@ SHARE_TYPE_INDICATORS = {
     "timetable": ("custom-wyey07pb7", "Timetable"),
     "cashflow": ("custom-a462rgbzo", "Cashflow"),
 }
-
-fastapi_app = FastAPI()
 
 # --- Load Environment ---
 load_dotenv()
@@ -491,9 +510,54 @@ embeddings, texts = build_index(df)
 chat_sessions = {}
 
 # ----------------------------
-# --- FastAPI + CORS
+# --- FastAPI + CORS + Auth
 # ----------------------------
 fastapi_app = FastAPI()
+
+CONSOLE_PUBLIC_PATHS = {
+    "/webhook",
+    "/auth/google",
+}
+
+
+class ConsoleAuthMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        if request.method == "OPTIONS":
+            return await call_next(request)
+
+        path = request.url.path
+        if path in CONSOLE_PUBLIC_PATHS:
+            return await call_next(request)
+
+        try:
+            user = await load_current_user(db, request)
+        except HTTPException as exc:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"detail": exc.detail},
+            )
+
+        request.state.console_user = user
+
+        requirement = resolve_route_requirement(path)
+        if requirement is None:
+            requirement = AUTH_ONLY
+
+        if not user_has_requirement(
+            is_superadmin=user["isSuperadmin"],
+            granted=user["granted"],
+            requirement=requirement,
+        ):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "You do not have access to this module"},
+            )
+
+        return await call_next(request)
+
+
+# Auth first (inner), CORS last (outer) so 401/403 still get CORS headers.
+fastapi_app.add_middleware(ConsoleAuthMiddleware)
 fastapi_app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # change to specific domain in prod
@@ -552,6 +616,162 @@ async def save_message_and_emit(client_number, direction, message, outgoing_send
 # ----------------------------
 # --- Your existing webhook endpoints (modified)
 # ----------------------------
+# ----------------------------
+# --- Console auth + access control
+# ----------------------------
+@fastapi_app.post("/auth/google")
+async def auth_google(payload: dict = Body(...)):
+    id_token_str = (payload.get("idToken") or payload.get("credential") or "").strip()
+    if not id_token_str:
+        raise HTTPException(status_code=400, detail="idToken is required")
+    return await login_with_google(db, prop_db, id_token_str)
+
+
+@fastapi_app.get("/auth/me")
+async def auth_me(request: Request):
+    user = getattr(request.state, "console_user", None)
+    if not user:
+        user = await load_current_user(db, request)
+    return {
+        "user": {
+            "email": user["email"],
+            "name": user["name"],
+            "picture": user["picture"],
+            "isSuperadmin": user["isSuperadmin"],
+            "componentIds": user["componentIds"],
+        }
+    }
+
+
+@fastapi_app.post("/auth/logout")
+async def auth_logout():
+    return {"ok": True}
+
+
+@fastapi_app.get("/access/components")
+async def access_components(request: Request):
+    user = request.state.console_user
+    if not user["isSuperadmin"]:
+        raise HTTPException(status_code=403, detail="Superadmin only")
+    return catalog_response()
+
+
+@fastapi_app.get("/access/users")
+async def access_users(
+    request: Request,
+    q: str = Query("", max_length=120),
+    limit: int = Query(30, ge=1, le=100),
+):
+    user = request.state.console_user
+    if not user["isSuperadmin"]:
+        raise HTTPException(status_code=403, detail="Superadmin only")
+
+    query: dict[str, Any] = {}
+    term = (q or "").strip()
+    if term:
+        query["$or"] = [
+            {"email": {"$regex": term, "$options": "i"}},
+            {"displayName": {"$regex": term, "$options": "i"}},
+        ]
+
+    cursor = (
+        prop_db.users.find(
+            query,
+            {"email": 1, "displayName": 1, "photoURL": 1, "status": 1},
+        )
+        .sort("displayName", 1)
+        .limit(limit)
+    )
+    rows = await cursor.to_list(length=limit)
+    emails = [normalize_email(r.get("email")) for r in rows if r.get("email")]
+    super_set = set(await list_superadmins(db))
+
+    access_map: dict[str, list[str]] = {}
+    if emails:
+        access_cursor = db["console_user_access"].find(
+            {"email": {"$in": emails}},
+            {"email": 1, "componentIds": 1},
+        )
+        async for doc in access_cursor:
+            access_map[normalize_email(doc.get("email"))] = list(doc.get("componentIds") or [])
+
+    users_out = []
+    for row in rows:
+        email = normalize_email(row.get("email"))
+        if not email:
+            continue
+        is_sa = email in super_set
+        users_out.append(
+            {
+                "email": email,
+                "displayName": row.get("displayName") or email,
+                "photoURL": row.get("photoURL") or "",
+                "status": row.get("status"),
+                "isSuperadmin": is_sa,
+                "componentIds": [] if is_sa else access_map.get(email, []),
+            }
+        )
+    return {"users": users_out}
+
+
+@fastapi_app.put("/access/users/{email}")
+async def access_users_put(email: str, request: Request, payload: dict = Body(...)):
+    user = request.state.console_user
+    if not user["isSuperadmin"]:
+        raise HTTPException(status_code=403, detail="Superadmin only")
+
+    target = normalize_email(email)
+    prop_user = await find_prop_user(prop_db, target)
+    if not prop_user:
+        raise HTTPException(status_code=404, detail="User not found in Prop360 users")
+    if await is_superadmin(db, target):
+        raise HTTPException(
+            status_code=400,
+            detail="Superadmins already have access to all modules",
+        )
+
+    component_ids = payload.get("componentIds")
+    if not isinstance(component_ids, list):
+        raise HTTPException(status_code=400, detail="componentIds must be a list")
+
+    saved = await set_user_component_ids(db, target, component_ids)
+    return {"email": target, "componentIds": saved}
+
+
+@fastapi_app.get("/access/superadmins")
+async def access_superadmins_list(request: Request):
+    user = request.state.console_user
+    if not user["isSuperadmin"]:
+        raise HTTPException(status_code=403, detail="Superadmin only")
+    return {"superadmins": await list_superadmins(db)}
+
+
+@fastapi_app.post("/access/superadmins")
+async def access_superadmins_add(request: Request, payload: dict = Body(...)):
+    user = request.state.console_user
+    if not user["isSuperadmin"]:
+        raise HTTPException(status_code=403, detail="Superadmin only")
+
+    email = normalize_email(payload.get("email"))
+    prop_user = await find_prop_user(prop_db, email)
+    if not prop_user:
+        raise HTTPException(
+            status_code=404,
+            detail="Email must exist in Prop360 users collection",
+        )
+    saved = await add_superadmin(db, email)
+    return {"email": saved}
+
+
+@fastapi_app.delete("/access/superadmins/{email}")
+async def access_superadmins_delete(email: str, request: Request):
+    user = request.state.console_user
+    if not user["isSuperadmin"]:
+        raise HTTPException(status_code=403, detail="Superadmin only")
+    await remove_superadmin(db, email)
+    return {"ok": True}
+
+
 @fastapi_app.get("/webhook")
 async def verify(request: Request):
     params = request.query_params
@@ -783,6 +1003,7 @@ async def receive(request: Request):
 async def ensure_indexes():
     await messages_collection.create_index([("clientNumber", 1), ("timestamp", 1)])
     await prop_db.groups.create_index("nameKey", unique=True)
+    await seed_superadmins(db)
     if not scheduled_jobs_enabled():
         print("SCHEDULED_JOBS_ENABLED=false — all scheduled jobs skipped")
         return
@@ -5457,8 +5678,45 @@ def clean_activity_description(text: str) -> str:
 
 # --- Socket.IO event handlers (optional) ---
 @sio.event
-async def connect(sid, environ):
-    print("🟢 Socket.IO client connected:", sid)
+async def connect(sid, environ, auth=None):
+    token = None
+    if isinstance(auth, dict):
+        token = auth.get("token") or auth.get("Authorization")
+    if not token:
+        query = environ.get("QUERY_STRING") or ""
+        for part in query.split("&"):
+            if part.startswith("token="):
+                token = part.split("=", 1)[1]
+                break
+    if isinstance(token, str) and token.lower().startswith("bearer "):
+        token = token[7:].strip()
+
+    if not token:
+        print("🔴 Socket.IO rejected (no token):", sid)
+        raise ConnectionRefusedError("Authentication required")
+
+    try:
+        payload = decode_session_token(token)
+        email = normalize_email(payload.get("email") or payload.get("sub"))
+        if not email:
+            raise ConnectionRefusedError("Invalid session")
+        if not await is_superadmin(db, email):
+            from services.console_auth import get_user_component_ids
+
+            grants = set(await get_user_component_ids(db, email))
+            if "messenger" not in grants:
+                raise ConnectionRefusedError("No messenger access")
+        await sio.save_session(sid, {"email": email})
+    except HTTPException:
+        print("🔴 Socket.IO rejected (bad token):", sid)
+        raise ConnectionRefusedError("Invalid session") from None
+    except ConnectionRefusedError:
+        raise
+    except Exception as exc:
+        print("🔴 Socket.IO rejected:", sid, exc)
+        raise ConnectionRefusedError("Authentication failed") from exc
+
+    print("🟢 Socket.IO client connected:", sid, email)
     await sio.emit("info", {"msg": "connected"}, to=sid)
 
 @sio.event
